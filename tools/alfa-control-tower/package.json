@@ -5,7 +5,8 @@
   "description": "Joins the read-only event monitor, the billing router and a mock-by-default executor. Not part of the pnpm workspace; no dependencies.",
   "type": "module",
   "scripts": {
-    "test": "node --test test/*.node-test.ts"
+    "test": "node --test test/*.node-test.ts",
+    "shadow": "node src/shadow-cli.ts"
   },
   "engines": {
     "node": ">=24"
