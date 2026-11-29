@@ -590,7 +590,7 @@ describe("shadow CLI", () => {
   };
   const write = (dir: string, name: string, value: unknown, bom = false) => {
     const file = path.join(dir, name);
-    fs.writeFileSync(file, `${bom ? "﻿" : ""}${JSON.stringify(value)}`);
+    fs.writeFileSync(file, `${bom ? "﻿" : ""}${JSON.stringify(value)}`, { mode: 0o600 });
     return file;
   };
   const run = (argv: ReadonlyArray<string>, env: Record<string, string | undefined> = {}) => {
@@ -724,6 +724,29 @@ describe("shadow CLI", () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it(
+    "refuses private input that group or others can read (POSIX only)",
+    { skip: process.platform === "win32" },
+    () =>
+      withDir((dir) => {
+        const mapping = write(dir, "m.json", { ...makeMappingRaw(), synthetic: undefined });
+        const snapshot = write(dir, "s.json", { ...makeSnapshotRaw(), synthetic: undefined });
+        fs.chmodSync(mapping, 0o644);
+        const result = run(["--mapping", mapping, "--snapshot", snapshot, "--allow-repo", REPO]);
+        assert.equal(result.code, 2);
+        assert.ok(
+          (result.report.blockers as Array<string>).some((b) =>
+            b.includes("private_input_readable_by_group_or_others"),
+          ),
+        );
+        fs.chmodSync(mapping, 0o600);
+        assert.equal(
+          run(["--mapping", mapping, "--snapshot", snapshot, "--allow-repo", REPO]).code,
+          0,
+        );
+      }),
+  );
 
   it("marks an unmarked file as origin-unauthenticated, never as proven real", () =>
     withDir((dir) => {
