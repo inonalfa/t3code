@@ -323,6 +323,7 @@ import {
 } from "./preparingComposerImages";
 import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
 import { ComposerControlsBar } from "./ComposerControlsBar";
+import { buildSkillInsertion } from "./composerSkillsLibrary.logic";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
 import { useFreshSessionArmed } from "./freshSessionArms";
@@ -2753,6 +2754,28 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     : composerControlsCollapsed
       ? 0
       : expandedControlsIconOnlyBlockCount;
+  const skillsLibraryDisabled =
+    !canOperateThread ||
+    projectSelectionRequired ||
+    isSendBusy ||
+    activePendingProgress !== null ||
+    pendingUserInputs.length > 0 ||
+    isComposerApprovalState ||
+    speechInput.freezesEditor ||
+    multipleModelSelections !== null ||
+    showProviderUnavailable ||
+    providerCatalogPending ||
+    composerMenusClosed;
+  const applySkillsLibrary = (names: readonly string[]) => {
+    if (skillsLibraryDisabled || workspaceSkillsScanning) return false;
+    const snapshot = readComposerSnapshotStable();
+    if (promptRef.current !== snapshot.value) return false;
+    const edit = buildSkillInsertion(snapshot.value, names, selectedProviderSkills);
+    if (!edit) return false;
+    if (!edit.text) return true;
+    return applyPromptReplacementStable(edit.start, edit.end, edit.text);
+  };
+  const applySkillsLibraryStable = useStableCallback(applySkillsLibrary);
   const composerControls = (
     <RuntimeModeLimitsTargetContext value={runtimeModeLimitsFor}>
       <ComposerControlsBar
@@ -2764,6 +2787,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         selectedProvider={selectedProvider}
         selectedInstanceId={selectedInstanceId}
         selectedModel={selectedModel}
+        skillsLibrary={selectedProviderSkills}
+        skillsLibraryScanning={workspaceSkillsScanning}
+        skillsLibraryKey={JSON.stringify([
+          environmentId,
+          composerDraftTargetKey,
+          gitCwd,
+          selectedInstanceId,
+          selectedModel,
+        ])}
+        skillsLibraryDisabled={skillsLibraryDisabled}
+        onApplySkillsLibrary={applySkillsLibraryStable}
         selectedProviderModels={selectedProviderModels}
         composerModelOptions={composerModelOptions}
         reportedModelSelection={reportedModelSelection}

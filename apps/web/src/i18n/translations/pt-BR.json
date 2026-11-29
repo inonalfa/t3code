@@ -13230,5 +13230,13 @@
   "9a0d4e2bbb72187d": "Para pegar um bloco, pressione Espaço ou Enter. Mova-o com as setas, solte-o com Espaço ou Enter e cancele com Esc.",
   "e4ed2fe1630d8098": "{item} está sobre {target}.",
   "b0fd34adb523d69c": "{item} solto em {target}.",
-  "f8dbc1bf18416476": "{item} voltou ao seu lugar."
+  "f8dbc1bf18416476": "{item} voltou ao seu lugar.",
+  "a133e14731aa61a0": "Biblioteca de skills",
+  "bdf6c42581fca429": "Pesquisar skills",
+  "89b6ee724a561546": "Skills disponíveis",
+  "5cd3ec3798e60511": "Nenhuma skill correspondente",
+  "2595aced4d2ca6b3": "Nenhuma skill disponível para este provedor e workspace",
+  "9228c16e85252f53": "O rascunho ou as skills mudaram. Tente novamente.",
+  "02155a6c2ff34c49": "{count} selecionadas",
+  "b6e8dd13d6d871ed": "Adicionar ao rascunho"
 }

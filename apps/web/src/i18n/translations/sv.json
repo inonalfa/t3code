@@ -13237,5 +13237,13 @@
   "9a0d4e2bbb72187d": "Tryck på blanksteg eller Retur för att plocka upp ett block. Flytta det med piltangenterna, släpp det med blanksteg eller Retur och avbryt med Escape.",
   "e4ed2fe1630d8098": "{item} är över {target}.",
   "b0fd34adb523d69c": "{item} släpptes vid {target}.",
-  "f8dbc1bf18416476": "{item} är tillbaka på sin plats."
+  "f8dbc1bf18416476": "{item} är tillbaka på sin plats.",
+  "a133e14731aa61a0": "Färdighetsbibliotek",
+  "bdf6c42581fca429": "Sök färdigheter",
+  "89b6ee724a561546": "Tillgängliga färdigheter",
+  "5cd3ec3798e60511": "Inga matchande färdigheter",
+  "2595aced4d2ca6b3": "Inga tillgängliga färdigheter för den här leverantören och arbetsytan",
+  "9228c16e85252f53": "Utkastet eller färdigheterna har ändrats. Försök igen.",
+  "02155a6c2ff34c49": "{count} valda",
+  "b6e8dd13d6d871ed": "Lägg till i utkastet"
 }

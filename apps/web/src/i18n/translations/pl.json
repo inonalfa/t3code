@@ -13238,5 +13238,13 @@
   "9a0d4e2bbb72187d": "Aby podnieść blok, naciśnij Spację lub Enter. Przesuwaj go strzałkami, upuść Spacją lub Enterem, a anuluj Escape.",
   "e4ed2fe1630d8098": "{item} jest nad {target}.",
   "b0fd34adb523d69c": "Upuszczono {item} na {target}.",
-  "f8dbc1bf18416476": "{item} wrócił na swoje miejsce."
+  "f8dbc1bf18416476": "{item} wrócił na swoje miejsce.",
+  "a133e14731aa61a0": "Biblioteka skilli",
+  "bdf6c42581fca429": "Szukaj skilli",
+  "89b6ee724a561546": "Dostępne skille",
+  "5cd3ec3798e60511": "Brak pasujących skilli",
+  "2595aced4d2ca6b3": "Brak dostępnych skilli dla tego dostawcy i obszaru roboczego",
+  "9228c16e85252f53": "Wersja robocza lub skille uległy zmianie. Spróbuj ponownie.",
+  "02155a6c2ff34c49": "Wybrano: {count}",
+  "b6e8dd13d6d871ed": "Dodaj do wersji roboczej"
 }
