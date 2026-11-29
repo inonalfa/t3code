@@ -6,6 +6,7 @@ import { useGT, useMessages } from "gt-react";
 import { CircleAlertIcon } from "lucide-react";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
 import { ComposerControl } from "./ComposerControl";
+import { ComposerSkillsLibrary } from "./ComposerSkillsLibrary";
 import {
   ComposerFooterModeControls,
   ComposerModelPicker,
@@ -49,6 +50,11 @@ export function ComposerControlsBar(props: {
   selectedProvider: ProviderDriverKind;
   selectedInstanceId: ProviderInstanceId;
   selectedModel: string;
+  skillsLibrary?: ServerProvider["skills"];
+  skillsLibraryScanning?: boolean;
+  skillsLibraryKey?: string;
+  skillsLibraryDisabled?: boolean;
+  onApplySkillsLibrary?: (names: readonly string[]) => boolean;
   selectedProviderModels: ServerProvider["models"];
   composerModelOptions: ReturnType<typeof useComposerProviderModel>["composerModelOptions"];
   reportedModelSelection: ChatComposerProps["reportedModelSelection"];
@@ -266,6 +272,17 @@ export function ComposerControlsBar(props: {
   ) : (
     <>
       {composerModelPicker}
+      {props.skillsLibrary && props.onApplySkillsLibrary ? (
+        <ComposerSkillsLibrary
+          key={JSON.stringify([props.skillsLibraryKey, props.skillsLibraryDisabled, modelPickerOpen])}
+          skills={props.skillsLibrary}
+          model={selectedModel}
+          size={controlSize}
+          scanning={props.skillsLibraryScanning ?? false}
+          disabled={Boolean(props.skillsLibraryDisabled || composerControlsHidden || modelPickerOpen)}
+          onApply={props.onApplySkillsLibrary}
+        />
+      ) : null}
 
       <>
         {restingBlockDefs.map((def, index) => {
