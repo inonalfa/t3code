@@ -27,6 +27,8 @@ const MAX_SEEN = 10_000;
 const MAX_OUTBOX = 500;
 const MAX_PAGES = 20;
 const MAX_POLL_EVENTS = 1_000;
+const MAX_DELIVERY_ATTEMPTS = 8;
+const MAX_DEAD_LETTERS = 100;
 
 export interface MonitorConfig {
   readonly environmentId: string;
@@ -70,6 +72,7 @@ const SEVERITY: Record<NotificationKind, Severity> = {
   waiting_for_input: "attention",
   recovered: "info",
   monitor_gap_reconciled: "info",
+  monitor_state_reset: "alert",
   monitor_degraded: "alert",
   monitor_recovered: "info",
   monitor_auth_required: "alert",
@@ -94,6 +97,9 @@ export const createMonitor = (deps: MonitorDeps) => {
     state.health.status === "halted"
       ? { status: "ok", consecutiveFailures: 0, haltedReason: null }
       : state.health;
+  let deadLetters: Array<Notification> = [...state.deadLetters];
+  let attempts: Record<string, number> = { ...state.attempts };
+  let stateReset = state.stateReset;
   let dropped = state.droppedNotifications;
   let lastReconcileAt = state.lastReconcileAt;
   const counters = { duplicates: 0, skipped: 0, stale: 0, gaps: 0 };
@@ -107,6 +113,9 @@ export const createMonitor = (deps: MonitorDeps) => {
       seen: [...seen],
       threads,
       outbox,
+      deadLetters,
+      attempts,
+      stateReset,
       droppedNotifications: dropped,
       lastReconcileAt,
       health,
@@ -119,7 +128,7 @@ export const createMonitor = (deps: MonitorDeps) => {
   /** Queues a notification once per key; the key says what happened, not how it was learned. */
   const enqueue = (
     key: string,
-    notification: Omit<Notification, "id" | "environmentId" | "taskSuccessVerified" | "severity"> & {
+    notification: Omit<Notification, "id" | "environmentId" | "taskSuccessVerified" | "severity" | "titleUntrusted"> & {
       readonly severity?: Severity;
     },
   ) => {
@@ -128,6 +137,7 @@ export const createMonitor = (deps: MonitorDeps) => {
     seen.add(marker);
     outbox.push({
       ...notification,
+      ...(notification.title === null ? {} : { titleUntrusted: true as const }),
       id: idOf(key),
       environmentId: config.environmentId,
       severity: notification.severity ?? SEVERITY[notification.kind],
@@ -155,16 +165,41 @@ export const createMonitor = (deps: MonitorDeps) => {
       ...(detail === undefined ? {} : { detail }),
     });
 
+  const deliverOne = async (notification: Notification): Promise<boolean> => {
+    try {
+      await adapter.deliver(notification);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  /**
+   * Delivers in order. A notification the adapter keeps refusing blocks the queue only until the
+   * adapter is shown to work: once the one behind it is accepted, the refused one is set aside
+   * as a dead letter (kept in the state file) so a poison message cannot silence everything after it.
+   */
   const flush = async () => {
     while (outbox.length > 0) {
       const next = outbox[0]!;
-      try {
-        await adapter.deliver(next);
-      } catch {
-        log.warn("delivery_failed", { adapter: adapter.name, pending: outbox.length });
+      if (await deliverOne(next)) {
+        outbox = outbox.slice(1);
+        delete attempts[next.id];
+        persist();
+        continue;
+      }
+      attempts = { ...attempts, [next.id]: (attempts[next.id] ?? 0) + 1 };
+      log.warn("delivery_failed", { adapter: adapter.name, pending: outbox.length });
+      const poisoned = (attempts[next.id] ?? 0) >= MAX_DELIVERY_ATTEMPTS && outbox.length > 1;
+      if (!poisoned || !(await deliverOne(outbox[1]!))) {
+        persist();
         return;
       }
-      outbox = outbox.slice(1);
+      deadLetters = [...deadLetters, next].slice(-MAX_DEAD_LETTERS);
+      delete attempts[next.id];
+      delete attempts[outbox[1]!.id];
+      outbox = outbox.slice(2);
+      log.error("dead_lettered", { id: next.id, kind: next.kind });
       persist();
     }
   };
@@ -282,6 +317,7 @@ export const createMonitor = (deps: MonitorDeps) => {
   const reconcile = async (reason: "startup" | "gap" | "periodic") => {
     const at = now().toISOString();
     const listed = new Set<string>();
+    let complete = true;
     for (const projectId of config.projectIds) {
       let cursor: number | undefined;
       for (let page = 0; page < MAX_PAGES; page += 1) {
@@ -294,7 +330,7 @@ export const createMonitor = (deps: MonitorDeps) => {
             continue;
           }
           listed.add(snapshot.threadId);
-          const effect = applySnapshot(threads[snapshot.threadId], snapshot, at);
+          const effect = applySnapshot(threads[snapshot.threadId], snapshot);
           threads[snapshot.threadId] = effect.state;
           if (effect.state.paused) continue;
           const common = {
@@ -334,12 +370,18 @@ export const createMonitor = (deps: MonitorDeps) => {
           }
         }
         if (result.nextCursor === null) break;
+        if (page === MAX_PAGES - 1) complete = false;
         cursor = result.nextCursor;
       }
     }
     // A thread no longer listed was archived, snoozed or removed; it is not followed silently.
-    for (const id of Object.keys(threads)) {
-      if (!listed.has(id)) delete threads[id];
+    // When paging stopped early, an unlisted thread may only be unread, so none is forgotten.
+    if (complete) {
+      for (const id of Object.keys(threads)) {
+        if (!listed.has(id)) delete threads[id];
+      }
+    } else {
+      log.warn("reconcile_incomplete", { listed: listed.size });
     }
     lastReconcileAt = at;
     log.info("reconciled", { reason, threads: listed.size });
@@ -393,6 +435,14 @@ export const createMonitor = (deps: MonitorDeps) => {
   const cycle = async (): Promise<CycleResult> => {
     if (health.status === "halted") return { halted: true, delayMs: config.maxPollMs };
     try {
+      if (stateReset) {
+        stateReset = false;
+        enqueueMonitor(
+          "monitor_state_reset",
+          "The monitor's saved state was unusable and was set aside. Threads were re-baselined, so a change made while it was lost may not be reported; check the threads.",
+        );
+        persist();
+      }
       await flush();
       let gap = false;
       let nextPollMs = config.maxPollMs;

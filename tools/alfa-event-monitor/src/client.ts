@@ -55,6 +55,37 @@ const isObject = (value: unknown): value is Json =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const str = (value: unknown, fallback = ""): string => (typeof value === "string" ? value : fallback);
 
+const MAX_BODY_BYTES = 5 * 1024 * 1024;
+
+/** Reads a body up to a bound, so a hostile or broken server cannot make the monitor buffer it all. */
+const readCapped = async (response: Response): Promise<string> => {
+  const declared = Number(response.headers.get("content-length") ?? "0");
+  if (declared > MAX_BODY_BYTES) throw new McpFailure("transient", "too_large", "response too large");
+  if (response.body === null) return "";
+  const reader = response.body.getReader();
+  const chunks: Array<Uint8Array> = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_BODY_BYTES) {
+      await reader.cancel();
+      throw new McpFailure("transient", "too_large", "response too large");
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+};
+
+/** One line of inert text: control characters and line breaks become spaces. */
+export const inertText = (value: string, max: number): string =>
+  value
+    .replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .slice(0, max);
+
 const parseBody = (contentType: string, text: string): unknown => {
   if (contentType.includes("text/event-stream")) {
     const line = text.split("\n").find((candidate) => candidate.startsWith("data: "));
@@ -120,8 +151,9 @@ export const makeMcpClient = (options: McpClientOptions): McpClient => {
     }
     let body: unknown;
     try {
-      body = parseBody(response.headers.get("content-type") ?? "", await response.text());
-    } catch {
+      body = parseBody(response.headers.get("content-type") ?? "", await readCapped(response));
+    } catch (error) {
+      if (error instanceof McpFailure) throw error;
       throw new McpFailure("transient", "bad_body", "unreadable response");
     }
     if (!isObject(body)) throw new McpFailure("protocol", "bad_shape", "not a JSON-RPC response");
@@ -166,7 +198,7 @@ export const makeMcpClient = (options: McpClientOptions): McpClient => {
     return {
       threadId: value.threadId,
       projectId: str(value.projectId),
-      title: str(value.title).slice(0, 120),
+      title: inertText(str(value.title), 120),
       status: str(value.status, "unknown"),
       latestRunId: typeof value.latestRunId === "string" ? value.latestRunId : null,
       pendingBackgroundTasks: tasksOf(value.pendingBackgroundTasks),

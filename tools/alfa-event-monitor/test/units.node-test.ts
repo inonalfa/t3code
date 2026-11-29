@@ -128,6 +128,7 @@ describe("state file", () => {
     store.save(state);
     store.save({ ...state, seen: ["e:x", "e:y"] });
     assert.deepEqual(store.load().seen, ["e:x", "e:y"]);
+    store.release?.();
     assert.deepEqual(fs.readdirSync(path.dirname(file)), ["state.json"]);
     fs.rmSync(folder, { recursive: true });
   });

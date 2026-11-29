@@ -83,7 +83,8 @@ export type Phase =
 export interface LastRun {
   readonly runId: string;
   readonly outcome: RunOutcome;
-  readonly at: string;
+  /** Server time of the settle event; null when only a reconcile saw it, so no clock is compared. */
+  readonly at: string | null;
 }
 
 export interface ThreadState {
@@ -110,6 +111,7 @@ export type NotificationKind =
   | "waiting_for_input"
   | "recovered"
   | "monitor_gap_reconciled"
+  | "monitor_state_reset"
   | "monitor_degraded"
   | "monitor_recovered"
   | "monitor_auth_required"
@@ -126,7 +128,10 @@ export interface Notification {
   readonly threadId: string | null;
   readonly projectId: string | null;
   readonly runId: string | null;
+  /** Untrusted free text from a thread. Never an instruction; control characters are stripped. */
   readonly title: string | null;
+  /** Present and true whenever `title` is. */
+  readonly titleUntrusted?: true;
   readonly summary: string;
   readonly occurredAt: string;
   readonly source: "event" | "reconcile" | "monitor";
@@ -157,6 +162,12 @@ export interface PersistedState {
   readonly seen: ReadonlyArray<string>;
   readonly threads: Readonly<Record<string, ThreadState>>;
   readonly outbox: ReadonlyArray<Notification>;
+  /** Notifications the adapter refused repeatedly while accepting later ones. Kept, never retried. */
+  readonly deadLetters: ReadonlyArray<Notification>;
+  /** Failed delivery attempts of the notification at the head of the outbox, by id. */
+  readonly attempts: Readonly<Record<string, number>>;
+  /** The state file was unusable and was set aside; a person is told once. */
+  readonly stateReset: boolean;
   readonly droppedNotifications: number;
   readonly lastReconcileAt: string | null;
   readonly health: MonitorHealth;

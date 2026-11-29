@@ -51,6 +51,8 @@ export class FakeT3 {
   nextPollMs: number | undefined = undefined;
   /** Caps a page below what the poll asked for, so `hasMore` shows. */
   pageLimit: number | null = null;
+  /** Caps a thread-list page below what the tool asked for. */
+  listLimit: number | null = null;
   redirectModes: Array<string | undefined> = [];
 
   #epoch = "e1";
@@ -243,7 +245,7 @@ export class FakeT3 {
           !(args.includeSubagents !== true && thread.relationshipToParent === "subagent"),
       );
       const start = Number(args.cursor ?? 0);
-      const limit = Number(args.limit ?? 100);
+      const limit = this.listLimit ?? Number(args.limit ?? 100);
       const slice = all.slice(start, start + limit);
       return {
         isError: false,

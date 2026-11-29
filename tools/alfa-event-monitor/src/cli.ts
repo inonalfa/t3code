@@ -5,7 +5,7 @@ import { parseConfig, readToken } from "./config.ts";
 import { makeLogger, makeRedactor } from "./log.ts";
 import { createMonitor } from "./monitor.ts";
 import { makeJsonlAdapter, makeStdoutAdapter } from "./notify.ts";
-import { makeFileStore } from "./store.ts";
+import { makeFileStore, type StateStore } from "./store.ts";
 
 const once = process.argv.includes("--once");
 
@@ -20,12 +20,14 @@ const main = async (): Promise<number> => {
     fetch,
     timeoutMs: config.requestTimeoutMs,
   });
+  const store: StateStore = makeFileStore(config.stateFile, config.monitor.environmentId, (movedTo) =>
+    log.warn("state_quarantined", { movedTo }),
+  );
+  process.once("exit", () => store.release?.());
   const monitor = createMonitor({
     config: config.monitor,
     client,
-    store: makeFileStore(config.stateFile, config.monitor.environmentId, (movedTo) =>
-      log.warn("state_quarantined", { movedTo }),
-    ),
+    store,
     adapter:
       config.notifyFile === null
         ? makeStdoutAdapter((line) => process.stdout.write(`${line}\n`))

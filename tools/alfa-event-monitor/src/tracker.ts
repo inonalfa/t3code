@@ -6,8 +6,10 @@ const RUNNING_STATUSES = new Set(["preparing", "queued", "starting", "running"])
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
+// An id is short, printable and one line: it is stored, hashed and shown, so it is bounded here.
+const ID = /^[^\u0000-\u001f\u007f-\u009f]{1,200}$/u;
 const text = (value: unknown): string | undefined =>
-  typeof value === "string" && value.length > 0 ? value : undefined;
+  typeof value === "string" && ID.test(value) ? value : undefined;
 
 /** Accepts only the three milestone shapes the monitor polls for; anything else is skipped. */
 export const parseMilestone = (data: unknown): Milestone | null => {
@@ -112,7 +114,9 @@ export const applyEvent = (previous: ThreadState | undefined, event: Milestone):
   switch (event.type) {
     case "thread.run_settled": {
       const stale =
-        prev.lastRun !== null && Date.parse(event.occurredAt) < Date.parse(prev.lastRun.at);
+        prev.lastRun !== null &&
+        prev.lastRun.at !== null &&
+        Date.parse(event.occurredAt) < Date.parse(prev.lastRun.at);
       if (stale) return { state: prev, stale: true, alreadyResolved: false, recovered: false };
       const recovered =
         event.outcome === "completed" &&
@@ -181,11 +185,7 @@ export interface SnapshotEffect {
  * Applies what a read of the thread says. Reads are the truth: they close requests and runs
  * whose events never arrived.
  */
-export const applySnapshot = (
-  previous: ThreadState | undefined,
-  snapshot: ThreadSnapshot,
-  nowIso: string,
-): SnapshotEffect => {
+export const applySnapshot = (previous: ThreadState | undefined, snapshot: ThreadSnapshot): SnapshotEffect => {
   const prev = previous ?? newThread(snapshot.threadId, snapshot.projectId);
   const waiting = snapshot.status === "waiting";
   const settled = SETTLED_STATUSES.has(snapshot.status);
@@ -193,7 +193,7 @@ export const applySnapshot = (
   const outcome = (snapshot.status === "rolled_back" ? "cancelled" : snapshot.status) as RunOutcome;
   const runId = snapshot.latestRunId;
   const isNewSettle = settled && runId !== null && prev.lastRun?.runId !== runId;
-  const lastRun = isNewSettle ? { runId, outcome, at: nowIso } : prev.lastRun;
+  const lastRun = isNewSettle ? { runId, outcome, at: null } : prev.lastRun;
   const recovered = isNewSettle && outcome === "completed" && prev.failedRunId !== null;
   const failedRunId = !isNewSettle
     ? prev.failedRunId
