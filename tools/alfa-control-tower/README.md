@@ -71,3 +71,26 @@ A thrown error makes the monitor retry the report (at-least-once; the router mak
 - Provider evidence is produced by the executor side, which does not exist yet; today it is injected in tests and can be given by a person.
 - If the provider frame arrives after the monitor's failure report, the run settles as `unknown` and is held. Late evidence cannot reclassify a settled run. This fails safe.
 - `readiness()` lists what stands between this configuration and paid use; `readyForLiveActive` is always `false`.
+
+## Next-phase real adapters (still shadow-safe)
+
+- `makeT3ExecutionAdapter` implements a real execution contract against a separately scoped client and enforces `runtimeMode: "auto"` with a stable `clientRequestId` derived from the launch key.
+- `makeSignedWebhookChannel` models a signed accepted/delivered/human-ack flow, keeps transport disabled by default, and refuses to treat acceptance alone as human receipt.
+- `computeShadowProjectSync` builds read-only GitHub Projects shadow proposals from native node ids and exact SHA evidence, blocking on missing mappings or unknown statuses.
+
+## Owner action checklist (no live side effects in this package)
+
+1. Complete native T3 read-only OAuth login for monitor use.
+2. Provide a separately authorized operation credential for execution writes (not monitor credential).
+3. Choose and validate a real human-receipt notification channel.
+4. Approve scoped paid fallback consent per project.
+5. Keep active mode disabled until all checks are green and manually reviewed.
+
+## Minimal shadow verification command
+
+```sh
+cd tools/alfa-control-tower
+npm test
+```
+
+The tests prove adapter contracts against fixtures and fakes only: no real launch, no paid call, no board write, and no external side effects.
