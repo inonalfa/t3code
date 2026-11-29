@@ -1,0 +1,68 @@
+# ALFA fork: unsigned Windows x64 build for manual verification.
+# Manual only. It uploads a workflow artifact with checksums; it never creates a release, never
+# uses repository secrets, and never installs anything. See docs/operations/06_fork-windows-release.md.
+name: ALFA Windows build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build unsigned Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      T3CODE_DESKTOP_UPDATE_REPOSITORY: ${{ github.repository }}
+      T3CODE_HOME: ${{ runner.temp }}\alfa-preflight-home
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+
+      - name: Install
+        run: vp install --frozen-lockfile
+
+      - name: Preflight (local mode)
+        run: node scripts/alfa/release-preflight.ts
+
+      - name: Alfa script tests
+        run: vp test run --config vite.config.ts --dir scripts alfa
+
+      - name: Build installer
+        run: vp run dist:desktop:win:x64
+
+      - name: Checksums
+        shell: pwsh
+        run: |
+          Get-ChildItem release -File -Include *.exe,*.blockmap,*.yml -Recurse |
+            ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } |
+            Set-Content -Encoding ascii release/SHA256SUMS.txt
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: alfa-windows-x64-unsigned
+          path: |
+            release/*.exe
+            release/*.blockmap
+            release/*.yml
+            release/SHA256SUMS.txt
+          retention-days: 7
+          if-no-files-found: error
