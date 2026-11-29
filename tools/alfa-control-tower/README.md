@@ -131,8 +131,9 @@ The environment UUID is the first id in any `t3-thread://v2/<environment>/<threa
 
 1. Note the T3 MCP URL (`https://HOST/mcp`, or `http://127.0.0.1:PORT/mcp` on this machine), the environment UUID, and
    the T3 project ids to watch. Keep the monitor's files in one directory (`ALFA_EVENT_MONITOR_HOME`).
-2. Run `auth-cli login`. Open the printed URL **in a browser on this machine**, sign in to T3 Code, choose
-   **Read only**, approve. If the page offers or defaults to anything broader, decline. A broader approval is
+2. Run `auth-cli login`. Open the printed URL **in a browser on this machine**, sign in to T3 Code, click
+   **Read only** yourself (pasting a pairing code makes the page switch to Auto), confirm the button says **Approve Read only**, then approve.
+   If it says anything else, decline. A broader approval is
    refused and revoked by the tool, but you should not have granted it.
 3. Run the monitor once and compare its first notification with the thread in T3 Code. This is the only step that
    proves a real server was reached; no local file can.

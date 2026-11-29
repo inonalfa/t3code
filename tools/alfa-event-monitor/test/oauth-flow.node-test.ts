@@ -333,7 +333,7 @@ describe("login", () => {
           void browse(fake.authorize(url));
         }),
       ),
-      "token_scope_not_read_only_revoked",
+      "token_scope_not_exact_read_only",
     );
     assert.equal(fake.tokens.length, 1);
     assert.ok(fake.revoked.has(fake.tokens[0]!));
@@ -349,7 +349,7 @@ describe("login", () => {
           void browse(refresh.authorize(url));
         }),
       ),
-      "token_scope_not_read_only_revoked",
+      "token_refresh_token_present",
     );
     const changed = new FakeOAuth();
     changed.registerResponse = (body) => ({
@@ -484,7 +484,7 @@ describe("auth CLI (synthetic server, stored credential)", () => {
       void browse(fake.authorize(url));
     });
     assert.equal(login.code, 2);
-    assert.equal(JSON.parse(login.out).code, "token_scope_not_read_only_revoked");
+    assert.equal(JSON.parse(login.out).code, "token_scope_not_exact_read_only");
     assert.equal(fs.existsSync(path.join(home, "credential.json")), false);
     assert.equal(login.out.includes(fake.tokens[0]!), false);
   });

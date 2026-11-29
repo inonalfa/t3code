@@ -154,8 +154,43 @@ Set `T3_MONITOR_CREDENTIAL_FILE` (default `<monitor home>/credential.json`, wher
 created is user-only on Windows, so those files inherit that. `T3_MONITOR_TOKEN_FILE` and
 `T3_MONITOR_TOKEN` still work for a token you manage yourself, without these checks.
 
-Not verified against a live server: this was built from the server source and exercised against a
-synthetic server only. Run `discover` once against your install; it is read-only and tells you whether the
+### Approving on the T3 page
+
+The approval page decides the access level, and the token's scope follows it. Two behaviours matter
+(see `ConnectAgentSurface.logic.ts` and `EnvironmentAuth.consumeMcpApprovalCode`):
+
+- **Typing a pairing code switches the page's level to Auto** unless you have clicked a level yourself. After
+  pasting a code, **click "Read only" yourself** and check the button says **Approve Read only**. If it says
+  Auto, Edits, Supervised or Full, do not approve.
+- A code made with the default scopes (`t3 auth pairing create`) can grant every level, so your click is the only
+  guard: an Auto approval yields a broad token, which this tool refuses and revokes. A code made with
+  `t3 auth pairing create --scope orchestration:read --ttl 5m` can only grant Read only; the page refuses it
+  ("That pairing code cannot grant this access") if the level on the page is anything else, and nothing is issued.
+- With no code, a browser already signed in to T3 Code approves with its own session, and the page defaults to
+  Read only. A code from **Use T3 Code in another app (MCP)** set to Read only names its own level.
+
+### If login fails
+
+`login` prints one JSON result. It contains only fixed labels, booleans, counts and HTTP status numbers: never the
+token, code, state, client id, a URL, a raw response, or any scope name outside T3's own list. It is safe to share.
+
+| `code`                                                                                                                                  | Meaning                                                                                                       |
+| --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `callback_timeout`                                                                                                                      | No redirect arrived. If the page showed an error, the approval was refused there; nothing issued.             |
+| `authorization_access_denied`                                                                                                           | The approval was denied in T3 Code.                                                                           |
+| `token_scope_not_exact_read_only`                                                                                                       | The server issued more than read-only. `diagnostics.scope.shape` says what (for example `read_plus_operate`). |
+| `token_refresh_token_present`                                                                                                           | The server also issued a refresh token, which is not accepted.                                                |
+| `token_access_token_missing`, `token_type_not_bearer`, `token_expires_in_invalid`, `token_scope_absent`, `token_response_not_an_object` | The token response broke the contract in that one way; `diagnostics.fields` shows which field.                |
+| `token_exchange_invalid_grant`, `token_exchange_refused`                                                                                | The token endpoint refused the code; `diagnostics` has the HTTP status and a standard error name.             |
+
+`stage` says where it failed (`discovery`, `registration`, `callback`, `exchange`). For any rejected token,
+`diagnostics.revocation` says whether the issued session was ended (`revoked`), could not be
+(`revocation_failed`, `server_offers_no_revocation`), or did not exist (`no_token_to_revoke`). If it is not `revoked`,
+check **Settings → Sharing & access** and revoke the "ALFA event monitor" client yourself.
+
+Not verified end to end against a live server: this was built from the server source and exercised against a
+synthetic server. A first real attempt found the page defaulting to Auto after a code was pasted (above), which is why
+the failure output is now specific. Run `discover` once against your install; it is read-only and tells you whether the
 real server matches.
 
 ### First-contact checklist

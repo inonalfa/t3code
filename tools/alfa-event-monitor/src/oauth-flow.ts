@@ -7,7 +7,7 @@ import { assertSafeMcpUrl } from "./config.ts";
 import {
   buildMcpAuthorizationUrl,
   createPkce,
-  parseReadonlyTokenResponse,
+  diagnoseTokenResponse,
   READ_ONLY_SCOPE,
 } from "./oauth.ts";
 
@@ -20,18 +20,52 @@ import {
  * module only waits for the redirect, checks it, and exchanges the code.
  */
 
+export type LoginStage = "discovery" | "registration" | "callback" | "exchange";
+
+/**
+ * `diagnostics` holds only fixed labels, booleans, counts and HTTP status numbers chosen by this
+ * module: never a response body, token, code, state, client id, URL or arbitrary server string.
+ */
+export type Diagnostics = Readonly<Record<string, unknown>>;
+
 export class OAuthFlowError extends Error {
   readonly code: string;
-  constructor(code: string) {
+  stage: LoginStage | undefined;
+  readonly diagnostics: Diagnostics | undefined;
+  constructor(code: string, diagnostics?: Diagnostics) {
     super(code);
     this.name = "OAuthFlowError";
     this.code = code;
+    this.stage = undefined;
+    this.diagnostics = diagnostics;
   }
 }
 
-const fail = (code: string): never => {
-  throw new OAuthFlowError(code);
+const fail = (code: string, diagnostics?: Diagnostics): never => {
+  throw new OAuthFlowError(code, diagnostics);
 };
+
+/** Tags an error with the step that raised it, so "it failed" always says where. */
+const inStage = async <T>(stage: LoginStage, run: () => Promise<T>): Promise<T> => {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof OAuthFlowError) error.stage ??= stage;
+    throw error;
+  }
+};
+
+/** The standard OAuth error names a token endpoint may return; anything else is reported as "other". */
+const OAUTH_ERRORS = new Set([
+  "invalid_request",
+  "invalid_client",
+  "invalid_grant",
+  "unauthorized_client",
+  "unsupported_grant_type",
+  "invalid_scope",
+  "invalid_target",
+  "server_error",
+]);
 
 const CLIENT_NAME = "ALFA event monitor (read-only)";
 const MAX_JSON_BYTES = 1024 * 1024;
@@ -405,31 +439,50 @@ export const exchangeCode = async (
     io,
   );
   if (response.status !== 200) {
-    // Only the standard error token is kept; the body can say more than this tool should repeat.
-    let reason = "token_exchange_refused";
+    // Only a standard error name is kept; the body can say more than this tool should repeat.
+    let oauthError = "absent";
     try {
       const body = await readJson(response);
-      if (isObject(body) && body.error === "invalid_grant") reason = "token_exchange_invalid_grant";
+      if (isObject(body) && typeof body.error === "string") {
+        oauthError = OAUTH_ERRORS.has(body.error) ? body.error : "other";
+      }
     } catch {
-      // Keep the generic reason.
+      oauthError = "unreadable_body";
     }
-    return fail(reason);
+    return fail(
+      oauthError === "invalid_grant" ? "token_exchange_invalid_grant" : "token_exchange_refused",
+      {
+        httpStatus: response.status,
+        oauthError,
+      },
+    );
   }
   const body = await readJson(response);
-  try {
-    const parsed = parseReadonlyTokenResponse(body);
+  const diagnosis = diagnoseTokenResponse(body);
+  if (diagnosis.accepted) {
+    const raw = body as { access_token: string; expires_in: number };
     return {
-      accessToken: parsed.accessToken,
-      expiresAt: new Date(input.now().getTime() + parsed.expiresInSec * 1000).toISOString(),
+      accessToken: raw.access_token.trim(),
+      expiresAt: new Date(input.now().getTime() + raw.expires_in * 1000).toISOString(),
     };
-  } catch {
-    const raw = isObject(body) && typeof body.access_token === "string" ? body.access_token : "";
-    const revoked =
-      raw !== "" && input.discovery.revocationEndpoint !== null
-        ? await revokeToken(input.discovery.revocationEndpoint, raw, io)
-        : false;
-    return fail(revoked ? "token_scope_not_read_only_revoked" : "token_scope_not_read_only");
   }
+  // The server issued a session this tool will not keep, whatever the reason: end it if possible.
+  const issued = isObject(body) && typeof body.access_token === "string" ? body.access_token : "";
+  const revocation =
+    issued === ""
+      ? "no_token_to_revoke"
+      : input.discovery.revocationEndpoint === null
+        ? "server_offers_no_revocation"
+        : (await revokeToken(input.discovery.revocationEndpoint, issued, io))
+          ? "revoked"
+          : "revocation_failed";
+  return fail(diagnosis.reasons[0] ?? "token_rejected", {
+    reasons: diagnosis.reasons,
+    fields: diagnosis.fields,
+    unexpectedFieldCount: diagnosis.unexpectedFieldCount,
+    scope: diagnosis.scope,
+    revocation,
+  });
 };
 
 /** RFC 7009. Best effort: the answer is the same whether or not the token was known. */
@@ -463,10 +516,12 @@ export interface LoginResult extends IssuedToken {
 }
 
 export const runLogin = async (mcpUrl: string, deps: LoginDeps): Promise<LoginResult> => {
-  const discovery = await discover(mcpUrl, deps);
+  const discovery = await inStage("discovery", () => discover(mcpUrl, deps));
   const listener = await startCallbackListener({ timeoutMs: deps.callbackTimeoutMs });
   try {
-    const clientId = await registerClient(discovery, listener.redirectUri, deps);
+    const clientId = await inStage("registration", () =>
+      registerClient(discovery, listener.redirectUri, deps),
+    );
     const pkce = createPkce();
     const state = crypto.randomBytes(32).toString("base64url");
     // Armed before the URL is shown, so a redirect can never arrive at a listener that is not ready.
@@ -482,17 +537,19 @@ export const runLogin = async (mcpUrl: string, deps: LoginDeps): Promise<LoginRe
         authorizationEndpoint: discovery.authorizationEndpoint,
       }),
     );
-    const code = await waiting;
-    const token = await exchangeCode(
-      {
-        discovery,
-        clientId,
-        redirectUri: listener.redirectUri,
-        code,
-        verifier: pkce.verifier,
-        now: deps.now,
-      },
-      deps,
+    const code = await inStage("callback", () => waiting);
+    const token = await inStage("exchange", () =>
+      exchangeCode(
+        {
+          discovery,
+          clientId,
+          redirectUri: listener.redirectUri,
+          code,
+          verifier: pkce.verifier,
+          now: deps.now,
+        },
+        deps,
+      ),
     );
     return { ...token, issuer: discovery.issuer, resource: discovery.resource };
   } finally {

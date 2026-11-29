@@ -35,6 +35,28 @@ OS account only, and is refused anywhere inside a git worktree.
 Exit: 0 ok, 1 bad usage, 2 refused or failed (a short code is printed, never a secret).
 `;
 
+/** Fixed guidance per failure code. Never built from anything the server sent. */
+const HINTS: Readonly<Record<string, string>> = {
+  callback_timeout:
+    "No redirect reached the listener. If the T3 page showed an error, the approval was refused there and nothing was issued. 'That pairing code cannot grant this access' means the page sent an access level the code does not cover: see the approval steps printed by login.",
+  token_scope_not_exact_read_only:
+    "The server issued more than read-only access. The token was refused and not stored (see diagnostics.revocation). On the approval page, click 'Read only' yourself and check the button says 'Approve Read only' before approving.",
+  token_refresh_token_present:
+    "The server also issued a refresh token, which this tool does not accept. The token was refused and not stored.",
+  authorization_access_denied: "The approval was denied in T3 Code. Nothing was issued.",
+};
+
+/** What a person must do on the approval page. Printed with the URL and kept under test. */
+export const APPROVAL_STEPS = [
+  "Open this address yourself, sign in to T3 Code, and approve it as READ ONLY. Decline anything broader.",
+  "On the approval page:",
+  '  1. If it asks for a pairing code, paste one. The page may then switch the level to "Auto" by itself.',
+  '  2. Click the "Read only" option YOURSELF, after pasting the code.',
+  '  3. Check the button says "Approve Read only". If it says Auto, Edits, Supervised or Full, do NOT approve.',
+  'A code made with "t3 auth pairing create --scope orchestration:read --ttl 5m" can only grant Read only.',
+  "A code with the default scopes can grant every level, so your choice on the page is the only guard.",
+].join("\n");
+
 export interface CliIo {
   readonly out: (text: string) => void;
   readonly err: (text: string) => void;
@@ -101,7 +123,14 @@ export const runAuthCli = async (
       error instanceof PrivateFileError
         ? error.code
         : "unexpected_error";
-    print({ ok: false, code });
+    const flow = error instanceof OAuthFlowError ? error : undefined;
+    print({
+      ok: false,
+      code,
+      ...(flow?.stage === undefined ? {} : { stage: flow.stage }),
+      ...(flow?.diagnostics === undefined ? {} : { diagnostics: flow.diagnostics }),
+      ...(HINTS[code] === undefined ? {} : { hint: HINTS[code] }),
+    });
     return 2;
   };
 
@@ -128,7 +157,7 @@ export const runAuthCli = async (
           callbackTimeoutMs: deps.callbackTimeoutMs ?? timeoutSec * 1000,
           announce: (url) =>
             io.err(
-              `Open this address yourself, sign in to T3 Code, and approve it as READ ONLY.\nDecline anything broader.\n\n${url}\n\nWaiting up to ${timeoutSec}s for the redirect on 127.0.0.1...\n`,
+              `${APPROVAL_STEPS}\n\n${url}\n\nWaiting up to ${timeoutSec}s for the redirect on 127.0.0.1...\n`,
             ),
         });
         saveCredential(
