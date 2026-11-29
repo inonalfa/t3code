@@ -1,7 +1,7 @@
 import * as path from "node:path";
 
 import { containsSecret } from "./redact.ts";
-import type { InstanceConfig, PolicyConfig } from "./types.ts";
+import type { ConsentGrant, InstanceConfig, PolicyConfig } from "./types.ts";
 
 export const DEFAULT_POLICY: PolicyConfig = {
   mode: "disabled",
@@ -16,6 +16,8 @@ export const DEFAULT_POLICY: PolicyConfig = {
   maxDeliveryAttempts: 5,
   lockTtlMs: 2 * 60_000,
   planTtlMs: 10 * 60_000,
+  requireHumanReceiptForPaid: true,
+  requirePaidConsent: true,
 };
 
 const SECRET_ENV_NAMES = new Set(["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]);
@@ -39,6 +41,12 @@ function integer(name: string, value: unknown, min: number, max: number): number
     return fail(`${name} must be an integer from ${min} to ${max}`);
   }
   return value;
+}
+
+/** These two safeguards can be read but not switched off from a file. */
+function requireTrue(name: string, value: unknown): true {
+  if (value !== true) return fail(`${name} cannot be turned off`);
+  return true;
 }
 
 export function parsePolicy(raw: unknown): PolicyConfig {
@@ -82,6 +90,8 @@ export function parsePolicy(raw: unknown): PolicyConfig {
     maxDeliveryAttempts: integer("policy.maxDeliveryAttempts", merged.maxDeliveryAttempts, 1, 20),
     lockTtlMs: integer("policy.lockTtlMs", merged.lockTtlMs, 1_000, 3_600_000),
     planTtlMs: integer("policy.planTtlMs", merged.planTtlMs, 1_000, 86_400_000),
+    requireHumanReceiptForPaid: requireTrue("policy.requireHumanReceiptForPaid", merged.requireHumanReceiptForPaid),
+    requirePaidConsent: requireTrue("policy.requirePaidConsent", merged.requirePaidConsent),
   };
 }
 
@@ -134,5 +144,29 @@ export function parseRouterConfig(raw: unknown): RouterFileConfig {
     subscription,
     api,
     policy: parsePolicy(r.policy),
+  };
+}
+
+/** Reads the owner's consent file. It never creates one; absence means no consent. */
+export function parseConsentGrant(raw: unknown): ConsentGrant {
+  const r = (raw ?? {}) as Record<string, unknown>;
+  if (typeof r.grantedBy !== "string" || r.grantedBy.trim() === "") fail("consent.grantedBy is required");
+  for (const key of ["grantedAt", "expiresAt"] as const) {
+    if (typeof r[key] !== "string" || !Number.isFinite(Date.parse(r[key]))) fail(`consent.${key} must be an ISO date`);
+  }
+  const expires = Date.parse(r.expiresAt as string);
+  const granted = Date.parse(r.grantedAt as string);
+  if (expires <= granted || expires - granted > 90 * 86_400_000) {
+    fail("consent must expire within 90 days of being granted");
+  }
+  const projects = r.projectIds;
+  if (!Array.isArray(projects) || projects.length === 0 || projects.some((p) => typeof p !== "string" || p === "")) {
+    fail("consent.projectIds must list the projects it covers");
+  }
+  return {
+    grantedBy: (r.grantedBy as string).trim(),
+    grantedAt: r.grantedAt as string,
+    expiresAt: r.expiresAt as string,
+    projectIds: projects as Array<string>,
   };
 }

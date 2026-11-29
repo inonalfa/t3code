@@ -21,8 +21,10 @@ describe("rate-limit and failure classification", () => {
     assert.equal(c.resetsAt, new Date(1_796_000_000_000).toISOString());
   });
 
-  it("confirms usage_limit class only when the limit wording is present too", () => {
-    assert.equal(classify({ providerClass: "usage_limit", message: "5-hour limit reached" }).confirmed, true);
+  it("never confirms on the usage_limit class, with or without limit wording", () => {
+    const worded = classify({ providerClass: "usage_limit", message: "5-hour limit reached" });
+    assert.equal(worded.confirmed, false);
+    assert.equal(worded.kind, "rate_limited_ambiguous");
     const bare = classify({ providerClass: "usage_limit", message: "something happened" });
     assert.equal(bare.confirmed, false);
     assert.equal(bare.kind, "rate_limited_ambiguous");

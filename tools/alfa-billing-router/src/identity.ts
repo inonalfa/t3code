@@ -102,10 +102,21 @@ export function verifyIdentity(role: ProviderRole, facts: AuthFacts | undefined)
   if (env.baseUrlOverride === true) reasons.push("base_url_override");
   if (env.cloudProvider === true) reasons.push("cloud_provider_billing");
   if (facts.loggedIn !== true) reasons.push("not_logged_in");
+  // An environment that could not be read is not assumed to be clean.
+  if (env.baseUrlOverride === "unknown" || env.cloudProvider === "unknown") {
+    reasons.push("env_unverified");
+  }
 
   if (role === "subscription") {
     if (apiEvidence) reasons.push("subscription_instance_would_bill_api_key");
     if (env.oauthTokenEnv === "set") reasons.push("oauth_token_env_not_supported");
+    if (
+      env.anthropicApiKey === "unknown" ||
+      env.anthropicAuthToken === "unknown" ||
+      env.oauthTokenEnv === "unknown"
+    ) {
+      reasons.push("env_unverified");
+    }
     if (!facts.subscriptionType) reasons.push("no_subscription_evidence");
   } else {
     if (!apiEvidence) reasons.push("api_instance_has_no_api_key_evidence");

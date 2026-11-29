@@ -104,6 +104,7 @@ describe("paid fallback after confirmed subscription exhaustion", () => {
     const seen: Array<string | undefined> = [];
     const spying: NotificationChannel = {
       name: "spy",
+      assurance: "human_receipt",
       deliver: async (n) => {
         seen.push(h.store.read().outbox[n.id]?.status);
         return h.channel.deliver(n);
@@ -570,7 +571,8 @@ describe("recovery", () => {
     assert.equal(next.planned.status === "authorized" && next.planned.plan.provider, "subscription");
     assert.equal(next.planned.status === "authorized" && next.planned.plan.reason, "recovered");
     assert.equal(h.store.read().subscription.status, "ok");
-    assert.equal([...h.channel.delivered.values()].length, 0);
+    // Returning to the subscription spends nothing; the only notice is the good news.
+    assert.deepEqual([...h.channel.delivered.values()].map((n) => n.kind), ["subscription_recovered"]);
   });
 
   it("can run a free trial on the subscription after the cooldown when allowed", async () => {

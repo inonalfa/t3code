@@ -13,6 +13,7 @@ import type {
   BillingSource,
   Checkpoint,
   CheckpointInput,
+  ConsentGrant,
   FailureEvidence,
   HandoffPlan,
   IdentityResult,
@@ -23,6 +24,7 @@ import type {
   PolicyConfig,
   ProviderRole,
   RunOutcome,
+  RunRecord,
   State,
   TaskState,
 } from "./types.ts";
@@ -41,6 +43,8 @@ export interface RouterDeps {
   readonly probeAuth: (instance: InstanceConfig) => Promise<AuthFacts | undefined>;
   /** Checks, without a paid call, that the subscription accepts work again. */
   readonly probeRecovery?: () => Promise<RecoveryResult>;
+  /** The owner's standing consent for paid fallback, read fresh each time. Absent: none given. */
+  readonly consent?: () => ConsentGrant | undefined;
   readonly clock: Clock;
   readonly newId?: () => string;
 }
@@ -71,6 +75,9 @@ export type RouterBlock =
   | "plan_pending"
   | "plan_not_usable"
   | "notification_failed"
+  | "notification_unverifiable"
+  | "consent_missing"
+  | "lock_lost"
   | "invalid_request";
 
 export type DispatchResult =
@@ -84,7 +91,30 @@ export type DispatchResult =
         | "too_early"
         | "run_active"
         | "identity_unverified"
-        | "notification_not_delivered";
+        | "notification_not_delivered"
+        | "plan_stale"
+        | "consent_revoked";
+    };
+
+export interface UnresolvedLaunch {
+  readonly logicalTaskId: string;
+  readonly runId: string;
+  readonly provider: ProviderRole;
+  readonly state: string;
+  readonly idempotencyKey: string;
+  readonly intentAt: string;
+}
+
+export type LaunchResult =
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly reason:
+        | "unknown_run"
+        | "already_confirmed"
+        | "not_unresolved"
+        | "operator_decision_required"
+        | "abandoned";
     };
 
 const sha = (parts: ReadonlyArray<string>) =>
@@ -336,13 +366,26 @@ export class BillingRouter {
     if (entry.kind === "pending") return { status: "blocked", reason: "plan_pending" };
 
     try {
-      return await this.planLocked(req);
+      return await this.planLocked(req, owner);
     } finally {
       await this.releaseLock(req.logicalTaskId, owner);
     }
   }
 
-  private async planLocked(req: PlanRequest): Promise<PlanResult> {
+  /** Whether the owner's standing consent covers paid use for this project right now. */
+  private consentCovers(projectId: string): boolean {
+    if (!this.d.policy.requirePaidConsent) return true;
+    const grant = this.d.consent?.();
+    return (
+      grant !== undefined &&
+      typeof grant.grantedBy === "string" &&
+      grant.grantedBy.trim() !== "" &&
+      Date.parse(grant.expiresAt) > this.now() &&
+      grant.projectIds.includes(projectId)
+    );
+  }
+
+  private async planLocked(req: PlanRequest, owner: string): Promise<PlanResult> {
     const { store, policy } = this.d;
     const identities = await this.checkIdentities();
     let state = store.read();
@@ -395,7 +438,7 @@ export class BillingRouter {
 
     const provider = decision.provider;
     const runId = `${req.logicalTaskId}#r${task.runSeq + 1}`;
-    const last = [...task.runs].reverse().find((r) => r.settledAt !== null);
+    const last = task.runs.findLast((r) => r.settledAt !== null && r.launch.state !== "abandoned");
     const billingSource: BillingSource = identities[provider].source;
 
     let handoff: HandoffPlan | null = null;
@@ -411,6 +454,26 @@ export class BillingRouter {
 
     let notification: BillingNotification | null = null;
     if (provider === "api") {
+      const hold = async (reason: "consent_missing" | "notification_unverifiable") => {
+        await store.transact((_s, audit) =>
+          audit("plan_blocked", { logicalTaskId: req.logicalTaskId, requestId: req.requestId, reason }),
+        );
+        await this.tell(
+          this.buildNotification({
+            kind: "paid_fallback_blocked",
+            severity: "attention",
+            req,
+            runId: null,
+            summary: `Run for task ${req.logicalTaskId} was held, nothing was spent: ${reason}.`,
+            detail: { reason, toProvider: "none", costBasis: "none", estimatedCostUsd: 0 },
+          }),
+        );
+        return { status: "blocked", reason } as const;
+      };
+      if (!this.consentCovers(req.projectId)) return hold("consent_missing");
+      if (policy.requireHumanReceiptForPaid && (this.d.channel.assurance ?? "durable_record") !== "human_receipt") {
+        return hold("notification_unverifiable");
+      }
       const kind: NotificationKind = decision.isSwitch
         ? "paid_fallback_started"
         : decision.reason === "retry_transient"
@@ -459,13 +522,23 @@ export class BillingRouter {
       reason: decision.reason,
       notBefore: decision.notBefore === null ? null : this.iso(decision.notBefore),
       eventId: notification?.id ?? null,
+      projectId: req.projectId,
+      threadId: req.threadId,
+      model: req.model,
+      basedOnRunSeq: task.runSeq,
       handoff,
       createdAt,
       expiresAt: this.iso(this.now() + policy.planTtlMs),
       status: "authorized",
     };
-    await store.transact((s, audit) => {
+    // The decision rests on a read taken before slow steps (probes, delivery). Write it only if this
+    // caller still holds the task lock and the task has not moved on, so a stale plan never exists.
+    const written = await store.transact((s, audit) => {
       const t = ensureTask(s, req.logicalTaskId);
+      if (s.locks[req.logicalTaskId]?.owner !== owner || t.runSeq !== task.runSeq || t.activeRunId !== null) {
+        audit("plan_discarded_stale", { logicalTaskId: req.logicalTaskId, requestId: req.requestId });
+        return false;
+      }
       s.plans[plan.planId] = plan;
       s.requests[req.requestId] = plan.planId;
       t.pendingPlanId = plan.planId;
@@ -478,7 +551,9 @@ export class BillingRouter {
         handoffId: handoff?.handoffId ?? null,
         checkpointDigest: handoff?.checkpointDigest ?? null,
       });
+      return true;
     });
+    if (!written) return { status: "blocked", reason: "lock_lost" };
     return { status: "authorized", plan, duplicate: false, notificationVerified: notification ? true : null };
   }
 
@@ -518,8 +593,29 @@ export class BillingRouter {
       if (plan.notBefore !== null && Date.parse(plan.notBefore) > now) return { ok: false, reason: "too_early" } as const;
       const task = ensureTask(s, plan.logicalTaskId);
       if (task.activeRunId !== null) return { ok: false, reason: "run_active" } as const;
-      if (plan.provider === "api" && s.outbox[plan.eventId ?? ""]?.status !== "delivered") {
-        return { ok: false, reason: "notification_not_delivered" } as const;
+      if (task.runSeq !== plan.basedOnRunSeq) {
+        plan.status = "revoked";
+        if (task.pendingPlanId === planId) task.pendingPlanId = null;
+        audit("plan_revoked_stale", { planId, basedOn: plan.basedOnRunSeq, now: task.runSeq });
+        return { ok: false, reason: "plan_stale" } as const;
+      }
+      if (plan.provider === "api") {
+        if (s.outbox[plan.eventId ?? ""]?.status !== "delivered") {
+          return { ok: false, reason: "notification_not_delivered" } as const;
+        }
+        if (!this.consentCovers(plan.projectId)) {
+          plan.status = "revoked";
+          if (task.pendingPlanId === planId) task.pendingPlanId = null;
+          audit("plan_revoked_consent", { planId });
+          return { ok: false, reason: "consent_revoked" } as const;
+        }
+        // Paid use exists only because the subscription is exhausted (or an API run is retrying).
+        if (plan.reason !== "retry_transient" && s.subscription.status !== "exhausted") {
+          plan.status = "revoked";
+          if (task.pendingPlanId === planId) task.pendingPlanId = null;
+          audit("plan_revoked_not_needed", { planId });
+          return { ok: false, reason: "plan_stale" } as const;
+        }
       }
       plan.status = "dispatched";
       task.pendingPlanId = null;
@@ -536,6 +632,14 @@ export class BillingRouter {
         outcome: null,
         classification: null,
         checkpoint: null,
+        launch: {
+          state: "intent",
+          idempotencyKey: plan.planId,
+          intentAt: this.iso(now),
+          threadId: null,
+          confirmedAt: null,
+          note: null,
+        },
       });
       audit("run_dispatched", { planId, runId: plan.runId, provider: plan.provider });
       return { ok: true, plan } as const;
@@ -551,7 +655,8 @@ export class BillingRouter {
     readonly checkpoint?: CheckpointInput;
   }): Promise<{ readonly recorded: boolean; readonly kind: string | null }> {
     const { policy } = this.d;
-    return this.d.store.transact((s, audit) => {
+    const recovered: { plan: Plan | null } = { plan: null };
+    const result = await this.d.store.transact((s, audit) => {
       const task = s.tasks[input.logicalTaskId];
       const run = task?.runs.find((r) => r.runId === input.runId);
       if (!task || !run || run.settledAt !== null) return { recorded: false, kind: run?.classification?.kind ?? null };
@@ -565,6 +670,7 @@ export class BillingRouter {
         task.retryCounts[run.provider] = 0;
         if (run.provider === "subscription" && s.subscription.status !== "ok") {
           s.subscription = { ...s.subscription, status: "ok", recoveredAt: this.iso(now) };
+          recovered.plan = s.plans[run.planId] ?? null;
           audit("subscription_recovered", { runId: run.runId });
         }
         audit("run_settled", { runId: run.runId, outcome: "completed" });
@@ -608,6 +714,133 @@ export class BillingRouter {
       audit("run_settled", { runId: run.runId, outcome: "failed", kind: classification.kind, confirmed: classification.confirmed });
       return { recorded: true, kind: classification.kind };
     });
+    // Told after the fact and never gating: the return to the subscription is good news, not a spend.
+    const { plan } = recovered;
+    if (plan !== null) {
+      await this.tell(
+        this.buildNotification({
+          kind: "subscription_recovered",
+          severity: "info",
+          req: {
+            requestId: `recovered:${input.runId}`,
+            logicalTaskId: plan.logicalTaskId,
+            projectId: plan.projectId,
+            threadId: plan.threadId,
+            model: plan.model,
+          },
+          runId: input.runId,
+          summary: "The subscription accepted a run again; later runs use it, not the API key.",
+          detail: { reason: "verified_recovery", toProvider: "subscription", costBasis: "subscription" },
+        }),
+      );
+    }
+    return result;
+  }
+
+  private runIn(s: State, runId: string): { task: TaskState; run: RunRecord } | undefined {
+    for (const task of Object.values(s.tasks)) {
+      const run = task.runs.find((r) => r.runId === runId);
+      if (run) return { task, run };
+    }
+    return undefined;
+  }
+
+  /** Records that the executor started the run, and which thread it is. Once only. */
+  async confirmLaunch(runId: string, input: { readonly threadId: string }): Promise<LaunchResult> {
+    if (typeof input.threadId !== "string" || input.threadId.trim() === "" || input.threadId.length > 200) {
+      return { ok: false, reason: "not_unresolved" };
+    }
+    return this.d.store.transact((s, audit) => {
+      const found = this.runIn(s, runId);
+      if (!found) return { ok: false, reason: "unknown_run" } as const;
+      const { launch } = found.run;
+      if (launch.state === "confirmed") return { ok: false, reason: "already_confirmed" } as const;
+      if (launch.state === "abandoned") return { ok: false, reason: "abandoned" } as const;
+      launch.state = "confirmed";
+      launch.threadId = input.threadId;
+      launch.confirmedAt = this.iso();
+      audit("launch_confirmed", { runId, threadId: input.threadId });
+      return { ok: true } as const;
+    });
+  }
+
+  /** The outcome of starting the run is not known. The task stays blocked; nothing is sent again. */
+  async markLaunchAmbiguous(runId: string, reason: string): Promise<LaunchResult> {
+    return this.d.store.transact((s, audit) => {
+      const found = this.runIn(s, runId);
+      if (!found) return { ok: false, reason: "unknown_run" } as const;
+      const { launch } = found.run;
+      if (launch.state === "ambiguous") return { ok: true } as const;
+      if (launch.state !== "intent") return { ok: false, reason: "not_unresolved" } as const;
+      launch.state = "ambiguous";
+      launch.note = redactText(reason).slice(0, 300);
+      audit("launch_ambiguous", { runId, reason: launch.note });
+      return { ok: true } as const;
+    });
+  }
+
+  /**
+   * Gives up a launch that is known not to have happened. An executor that refused before sending
+   * may say so itself (`definitive`); an unknown outcome is released only by a named person.
+   * The run ends as cancelled, counts as neither a failure nor a switch, and is not retried here.
+   */
+  async abandonLaunch(
+    runId: string,
+    input: { readonly reason: string; readonly definitive?: boolean; readonly operator?: string },
+  ): Promise<LaunchResult> {
+    return this.d.store.transact((s, audit) => {
+      const found = this.runIn(s, runId);
+      if (!found) return { ok: false, reason: "unknown_run" } as const;
+      const { task, run } = found;
+      const { launch } = run;
+      if (launch.state !== "intent" && launch.state !== "ambiguous") {
+        return { ok: false, reason: "not_unresolved" } as const;
+      }
+      const operator = input.operator?.trim() ?? "";
+      const allowed = operator !== "" || (launch.state === "intent" && input.definitive === true);
+      if (!allowed) return { ok: false, reason: "operator_decision_required" } as const;
+      launch.state = "abandoned";
+      launch.note = redactText(input.reason).slice(0, 300);
+      run.settledAt = this.iso();
+      run.outcome = "cancelled";
+      if (task.activeRunId === runId) task.activeRunId = null;
+      if (s.plans[run.planId]?.reason === "subscription_quota_exhausted" && task.fallbackSwitches > 0) {
+        task.fallbackSwitches--;
+      }
+      audit("launch_abandoned", { runId, operator: operator === "" ? null : operator, reason: launch.note });
+      return { ok: true } as const;
+    });
+  }
+
+  /** Runs whose launch has no confirmed outcome: what a restart must reconcile, never replay. */
+  async unresolvedLaunches(): Promise<ReadonlyArray<UnresolvedLaunch>> {
+    const out: Array<UnresolvedLaunch> = [];
+    for (const [logicalTaskId, task] of Object.entries(this.d.store.read().tasks)) {
+      for (const run of task.runs) {
+        if (run.launch.state === "intent" || run.launch.state === "ambiguous") {
+          out.push({
+            logicalTaskId,
+            runId: run.runId,
+            provider: run.provider,
+            state: run.launch.state,
+            idempotencyKey: run.launch.idempotencyKey,
+            intentAt: run.launch.intentAt,
+          });
+        }
+      }
+    }
+    return out;
+  }
+
+  /** The run a confirmed thread belongs to, if any. */
+  async findRunByThread(
+    threadId: string,
+  ): Promise<{ logicalTaskId: string; runId: string; provider: ProviderRole; settled: boolean } | undefined> {
+    for (const [logicalTaskId, task] of Object.entries(this.d.store.read().tasks)) {
+      const run = task.runs.find((r) => r.launch.threadId === threadId);
+      if (run) return { logicalTaskId, runId: run.runId, provider: run.provider, settled: run.settledAt !== null };
+    }
+    return undefined;
   }
 
   /** Returns true once per key, so a side effect guarded by it cannot run twice. */

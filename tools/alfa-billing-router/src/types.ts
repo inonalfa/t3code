@@ -49,6 +49,8 @@ export type FailureKind =
 export interface RateLimitEvidence {
   readonly status?: "allowed" | "allowed_warning" | "rejected";
   readonly type?: string;
+  /** The provider says extra (overage) usage is still being served, so the window is not a stop. */
+  readonly overageAllowed?: boolean;
   /** ISO string or epoch seconds. */
   readonly resetsAt?: string | number;
 }
@@ -94,6 +96,22 @@ export interface Checkpoint {
   readonly digest: string;
 }
 
+export type LaunchState = "intent" | "confirmed" | "ambiguous" | "abandoned";
+
+/**
+ * What is known about starting a run. The intent is written before anything is sent, so a crash
+ * leaves a record to reconcile instead of a run nobody knows about.
+ */
+export interface LaunchRecord {
+  state: LaunchState;
+  /** Handed to the executor so it can recognise a repeat of the same launch. */
+  readonly idempotencyKey: string;
+  readonly intentAt: string;
+  threadId: string | null;
+  confirmedAt: string | null;
+  note: string | null;
+}
+
 export interface RunRecord {
   readonly runId: string;
   readonly provider: ProviderRole;
@@ -105,6 +123,7 @@ export interface RunRecord {
   outcome: RunOutcome | null;
   classification: Classification | null;
   checkpoint: Checkpoint | null;
+  launch: LaunchRecord;
 }
 
 export interface TaskState {
@@ -150,6 +169,11 @@ export interface Plan {
   readonly reason: string;
   readonly notBefore: string | null;
   readonly eventId: string | null;
+  readonly projectId: string;
+  readonly threadId: string;
+  readonly model: string;
+  /** The task's run count when this was planned; a plan is void once another run has started. */
+  readonly basedOnRunSeq: number;
   readonly handoff: HandoffPlan | null;
   readonly createdAt: string;
   readonly expiresAt: string;
@@ -180,6 +204,20 @@ export interface BillingNotification {
   readonly detail: Readonly<Record<string, string | number | boolean | null>>;
 }
 
+/**
+ * What a delivered notification proves. `durable_record`: it is written where a consumer reads it.
+ * `human_receipt`: the destination confirmed it reached a person or their device. Paid use needs the second.
+ */
+export type DeliveryAssurance = "durable_record" | "human_receipt";
+
+/** The owner's standing, scoped, expiring permission for paid fallback. Only a person writes this. */
+export interface ConsentGrant {
+  readonly grantedBy: string;
+  readonly grantedAt: string;
+  readonly expiresAt: string;
+  readonly projectIds: ReadonlyArray<string>;
+}
+
 export interface DeliveryReceipt {
   readonly channel: string;
   readonly receiptId: string;
@@ -188,6 +226,8 @@ export interface DeliveryReceipt {
 
 export interface NotificationChannel {
   readonly name: string;
+  /** Absent means `durable_record`. */
+  readonly assurance?: DeliveryAssurance;
   /** Idempotent on `notification.id`. Throws when not accepted. */
   readonly deliver: (notification: BillingNotification) => Promise<DeliveryReceipt>;
   /** Independently confirms the receipt, for example by reading the record back. */
@@ -236,4 +276,8 @@ export interface PolicyConfig {
   readonly maxDeliveryAttempts: number;
   readonly lockTtlMs: number;
   readonly planTtlMs: number;
+  /** Paid use needs a channel whose receipt shows a person was reached. */
+  readonly requireHumanReceiptForPaid: boolean;
+  /** Paid use needs the owner's standing consent. */
+  readonly requirePaidConsent: boolean;
 }

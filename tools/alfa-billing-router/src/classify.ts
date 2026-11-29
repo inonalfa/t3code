@@ -1,16 +1,20 @@
 import type { BillingSource, Classification, FailureEvidence, FailureKind } from "./types.ts";
 
-/** Windows that Anthropic subscription plans meter. A rejection on one of these is a quota event. */
+/**
+ * Windows Claude Code reports for subscription plans (the SDK's `rateLimitType`, mirrored by T3's
+ * ClaudeAdapterV2). A rejection on one of these, with overage not being served, is a quota event.
+ */
 const SUBSCRIPTION_WINDOWS = new Set([
   "five_hour",
   "seven_day",
   "seven_day_opus",
   "seven_day_sonnet",
+  "seven_day_overage_included",
   "overage",
 ]);
 
-// Wording is not verified against live Claude Code output. It only counts when T3 also classed the
-// failure as usage_limit, and never counts on its own.
+// Wording alone never confirms anything: T3 classes every HTTP 429 as usage_limit, and message text
+// can be authored by a model, a tool or a gateway. It only keeps a failure from being called unknown.
 const SUBSCRIPTION_LIMIT_TEXT =
   /(5[- ]hour|five[- ]hour|weekly|session|usage)\s+limit\s+(reached|hit|exceeded)|hit your (usage )?limit|usage limit reached/i;
 const API_CAP_TEXT =
@@ -79,26 +83,24 @@ export function classifyFailure(input: {
 
   const rejected = e.rateLimit?.status === "rejected";
   const structuredWindow = rejected && SUBSCRIPTION_WINDOWS.has(e.rateLimit?.type ?? "");
-  const textual = e.providerClass === "usage_limit" && SUBSCRIPTION_LIMIT_TEXT.test(text);
-  if (structuredWindow || textual || e.providerClass === "usage_limit" || rejected) {
+  const wording = e.providerClass === "usage_limit" && SUBSCRIPTION_LIMIT_TEXT.test(text);
+  if (structuredWindow || wording || e.providerClass === "usage_limit" || rejected) {
     if (billingSource !== "subscription") {
       return make("unknown", "quota-like failure on a run without a verified subscription identity");
     }
-    if (structuredWindow) {
+    if (structuredWindow && e.rateLimit?.overageAllowed !== true) {
       return make("subscription_quota_exhausted", `subscription window ${e.rateLimit?.type} rejected`, {
         confirmed: true,
         resetsAt: parseResetsAt(e.rateLimit?.resetsAt),
       });
     }
-    if (textual) {
-      return make("subscription_quota_exhausted", "usage limit reported as such by T3 with limit wording", {
-        confirmed: true,
-        resetsAt: parseResetsAt(e.rateLimit?.resetsAt),
-      });
-    }
-    return make("rate_limited_ambiguous", "limit reported without a recognised subscription window", {
-      retryable: true,
-    });
+    return make(
+      "rate_limited_ambiguous",
+      structuredWindow
+        ? "window rejected but the provider is still serving overage"
+        : "limit reported without structured evidence of a rejected subscription window",
+      { retryable: true },
+    );
   }
 
   if (e.httpStatus === 429 || /rate.?limit/i.test(text) || /rate_limit/i.test(e.code ?? "")) {

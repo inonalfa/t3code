@@ -59,7 +59,9 @@ export const backoffMs = (config: PolicyConfig, retriesSoFar: number): number =>
 
 function lastSettled(task: TaskState): RunRecord | undefined {
   for (let i = task.runs.length - 1; i >= 0; i--) {
-    if (task.runs[i]!.settledAt !== null) return task.runs[i];
+    const run = task.runs[i]!;
+    // A launch that never happened is not a run the next decision should lean on.
+    if (run.settledAt !== null && run.launch.state !== "abandoned") return run;
   }
   return undefined;
 }

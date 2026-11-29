@@ -6,7 +6,14 @@ import { DEFAULT_POLICY } from "../src/config.ts";
 import { makeMemoryChannel } from "../src/notify.ts";
 import { BillingRouter } from "../src/router.ts";
 import { FileStore } from "../src/store.ts";
-import type { AuthFacts, FailureEvidence, InstanceConfig, NotificationChannel, PolicyConfig } from "../src/types.ts";
+import type {
+  AuthFacts,
+  ConsentGrant,
+  FailureEvidence,
+  InstanceConfig,
+  NotificationChannel,
+  PolicyConfig,
+} from "../src/types.ts";
 
 /** Obviously fake. Matches the credential patterns so leak checks can look for it. */
 export const SENTINEL = ["sk", "ant", "TESTSENTINEL0000000000"].join("-");
@@ -53,11 +60,34 @@ export interface Harness {
   readonly clock: { t: number; now: () => number; sleep: (ms: number) => Promise<void> };
   readonly recovery: { result: { verified: boolean; reason: string } | "throw" };
   readonly probeCalls: { auth: number; recovery: number };
-  newRouter: (overrides?: { channel?: NotificationChannel; policy?: Partial<PolicyConfig> }) => BillingRouter;
+  readonly consent: { current: ConsentGrant | undefined };
+  newRouter: (overrides?: {
+    channel?: NotificationChannel;
+    policy?: Partial<PolicyConfig>;
+    probeAuth?: (instance: InstanceConfig) => Promise<AuthFacts | undefined>;
+  }) => BillingRouter;
   cleanup: () => void;
 }
 
-export function makeHarness(options: { policy?: Partial<PolicyConfig>; dir?: string; instances?: { subscription: InstanceConfig; api: InstanceConfig } } = {}): Harness {
+export const CONSENT: ConsentGrant = {
+  grantedBy: "owner",
+  grantedAt: "2026-11-01T00:00:00.000Z",
+  expiresAt: "2027-12-31T00:00:00.000Z",
+  projectIds: ["project-1"],
+};
+
+export function makeHarness(
+  options: {
+    policy?: Partial<PolicyConfig>;
+    dir?: string;
+    instances?: { subscription: InstanceConfig; api: InstanceConfig };
+    /** null: no standing consent. */
+    consent?: ConsentGrant | null;
+  } = {},
+): Harness {
+  const consent: { current: ConsentGrant | undefined } = {
+    current: options.consent === null ? undefined : (options.consent ?? CONSENT),
+  };
   const dir = options.dir ?? fs.mkdtempSync(path.join(os.tmpdir(), "alfa-router-test-"));
   const clock = {
     t: Date.parse("2026-12-01T10:00:00.000Z"),
@@ -82,10 +112,13 @@ export function makeHarness(options: { policy?: Partial<PolicyConfig>; dir?: str
       policy: { ...policy, ...overrides.policy },
       environmentId: "env-test",
       instances: options.instances ?? INSTANCES,
-      probeAuth: async (instance) => {
-        probeCalls.auth++;
-        return facts.get(instance.instanceId);
-      },
+      consent: () => consent.current,
+      probeAuth:
+        overrides.probeAuth ??
+        (async (instance) => {
+          probeCalls.auth++;
+          return facts.get(instance.instanceId);
+        }),
       probeRecovery: async () => {
         probeCalls.recovery++;
         if (recovery.result === "throw") throw new Error("usage endpoint down");
@@ -103,6 +136,7 @@ export function makeHarness(options: { policy?: Partial<PolicyConfig>; dir?: str
     recovery,
     probeCalls,
     newRouter,
+    consent,
     cleanup: () => fs.rmSync(dir, { recursive: true, force: true }),
   };
 }

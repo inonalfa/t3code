@@ -32,7 +32,10 @@ export const systemClock: Clock = {
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 };
 
+// A holder that is gone is taken over after this; a live one only after much longer, since the
+// work under the lock is synchronous and short.
 const STATE_LOCK_STALE_MS = 10_000;
+const STATE_LOCK_HUNG_MS = 120_000;
 const STATE_LOCK_ATTEMPTS = 400;
 
 export interface AuditEntry {
@@ -42,6 +45,41 @@ export interface AuditEntry {
   readonly data: unknown;
   readonly prev: string;
   readonly hash: string;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const processAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+
+function assertState(value: unknown): State {
+  if (
+    !isRecord(value) ||
+    value.version !== 1 ||
+    !isRecord(value.subscription) ||
+    !isRecord(value.tasks) ||
+    !isRecord(value.locks) ||
+    !isRecord(value.plans) ||
+    !isRecord(value.requests) ||
+    !isRecord(value.outbox) ||
+    !Object.values(value.tasks).every(
+      (task) =>
+        isRecord(task) &&
+        Array.isArray(task.runs) &&
+        isRecord(task.retryCounts) &&
+        Array.isArray(task.sideEffects),
+    )
+  ) {
+    throw new Error("router state is corrupt: unexpected shape");
+  }
+  return value as unknown as State;
 }
 
 const GENESIS = "0".repeat(64);
@@ -71,17 +109,39 @@ export class FileStore {
     fs.mkdirSync(dir, { recursive: true });
   }
 
+  private heldToken: string | null = null;
+
+  private lockHolder(): { pid: number; token: string } | undefined {
+    try {
+      const held = JSON.parse(fs.readFileSync(this.lockPath, "utf8")) as { pid?: unknown; token?: unknown };
+      return typeof held.pid === "number" && typeof held.token === "string"
+        ? { pid: held.pid, token: held.token }
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   private async acquire(): Promise<void> {
+    const token = crypto.randomBytes(8).toString("hex");
     for (let attempt = 0; attempt < STATE_LOCK_ATTEMPTS; attempt++) {
       try {
-        fs.closeSync(fs.openSync(this.lockPath, "wx"));
+        const fd = fs.openSync(this.lockPath, "wx", 0o600);
+        try {
+          fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, token, at: Date.now() }));
+        } finally {
+          fs.closeSync(fd);
+        }
+        this.heldToken = token;
         return;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
         try {
           const age = Date.now() - fs.statSync(this.lockPath).mtimeMs;
-          if (age > STATE_LOCK_STALE_MS) {
-            // Rename is atomic, so only one waiter removes a stale lock.
+          const holder = this.lockHolder();
+          const gone = holder === undefined ? age > STATE_LOCK_STALE_MS : !processAlive(holder.pid);
+          if ((gone && age > STATE_LOCK_STALE_MS) || age > STATE_LOCK_HUNG_MS) {
+            // Rename is atomic, so only one waiter removes it.
             fs.renameSync(this.lockPath, `${this.lockPath}.stale.${crypto.randomBytes(4).toString("hex")}`);
             continue;
           }
@@ -94,7 +154,11 @@ export class FileStore {
     throw new Error("could not acquire the state lock");
   }
 
+  /** Removes the lock only if it is still the one this store took. */
   private release(): void {
+    const token = this.heldToken;
+    this.heldToken = null;
+    if (token === null || this.lockHolder()?.token !== token) return;
     try {
       fs.unlinkSync(this.lockPath);
     } catch {
@@ -102,13 +166,22 @@ export class FileStore {
     }
   }
 
+  /** Throws on a damaged file: every caller then stops, and nothing is dispatched or spent. */
   read(): State {
+    let raw: string;
     try {
-      return JSON.parse(fs.readFileSync(this.statePath, "utf8")) as State;
+      raw = fs.readFileSync(this.statePath, "utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return emptyState();
       throw error;
     }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw new Error("router state is corrupt: not JSON");
+    }
+    return assertState(parsed);
   }
 
   /** `fn` must be synchronous: it runs while the lock is held. */
@@ -170,7 +243,12 @@ export function verifyAuditChain(file: string): { readonly ok: boolean; readonly
   let prev = GENESIS;
   let seq = 0;
   for (const line of text.split("\n").filter(Boolean)) {
-    const entry = JSON.parse(line) as AuditEntry;
+    let entry: AuditEntry;
+    try {
+      entry = JSON.parse(line) as AuditEntry;
+    } catch {
+      return { ok: false, entries: seq };
+    }
     if (entry.seq !== seq || entry.prev !== prev) return { ok: false, entries: seq };
     if (entry.hash !== entryHash(entry.seq, entry.at, entry.type, entry.data, entry.prev)) {
       return { ok: false, entries: seq };

@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 
 import { describeEnv, factsFromT3Snapshot, parseCliAuthStatus, verifyIdentity } from "../src/identity.ts";
 import type { AuthFacts } from "../src/types.ts";
-import { API_OK, ENV_SUB, SENTINEL, SUB_OK } from "./harness.ts";
+import { API_OK, ENV_API, ENV_SUB, SENTINEL, SUB_OK } from "./harness.ts";
 
 // Captured from Claude Code 2.1.332: scoped empty ANTHROPIC_API_KEY, fresh config dir.
 const CAPTURED_SIGNED_OUT = JSON.stringify({ loggedIn: false, authMethod: "none", apiProvider: "firstParty", analyticsDisabled: false, loginExpiresAt: null });
@@ -64,8 +64,14 @@ describe("verified billing identity", () => {
   });
 
   it("maps what T3 Code reports for an instance", () => {
-    assert.equal(verifyIdentity("api", factsFromT3Snapshot({ status: "authenticated", authType: "apiKey" })).verified, true);
-    assert.equal(verifyIdentity("subscription", factsFromT3Snapshot({ status: "authenticated", authType: "max" })).verified, true);
+    // T3's snapshot cannot show the process environment, so alone it never verifies; with a
+    // CLI read of the environment it does.
+    const snapshotApi = factsFromT3Snapshot({ status: "authenticated", authType: "apiKey" });
+    const snapshotSub = factsFromT3Snapshot({ status: "authenticated", authType: "max" });
+    assert.equal(verifyIdentity("api", snapshotApi).verified, false);
+    assert.equal(verifyIdentity("subscription", snapshotSub).verified, false);
+    assert.equal(verifyIdentity("api", { ...snapshotApi, env: ENV_API }).verified, true);
+    assert.equal(verifyIdentity("subscription", { ...snapshotSub, env: ENV_SUB }).verified, true);
     assert.equal(verifyIdentity("subscription", factsFromT3Snapshot({ status: "authenticated", authType: "apiKey" })).verified, false);
     assert.equal(verifyIdentity("subscription", factsFromT3Snapshot({ status: "unauthenticated", authType: undefined })).verified, false);
     assert.equal(verifyIdentity("api", factsFromT3Snapshot({ status: "authenticated", authType: "bedrock" })).verified, false);
