@@ -1,0 +1,21 @@
+{
+  "name": "@alfa/tools",
+  "private": true,
+  "description": "Checks for the ALFA tools. Outside the pnpm workspace; the tools themselves have no dependencies.",
+  "type": "module",
+  "scripts": {
+    "test": "node scripts/run-tests.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "oxlint -D correctness -W suspicious -W perf alfa-event-monitor alfa-billing-router alfa-control-tower",
+    "fmt:check": "oxfmt --check alfa-event-monitor alfa-billing-router alfa-control-tower"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "oxfmt": "0.80.0",
+    "oxlint": "1.95.0",
+    "typescript": "7.0.2"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

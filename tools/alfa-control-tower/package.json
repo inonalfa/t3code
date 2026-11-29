@@ -1,0 +1,13 @@
+{
+  "name": "@alfa/control-tower",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Joins the read-only event monitor, the billing router and a mock-by-default executor. Not part of the pnpm workspace; no dependencies.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.node-test.ts"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

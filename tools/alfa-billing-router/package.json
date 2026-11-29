@@ -1,0 +1,14 @@
+{
+  "name": "@alfa/billing-router",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Subscription-first, API-key-second billing policy for ALFA T3 Control Tower. Pure policy plus a durable file-backed ledger; makes no provider calls. Not part of the pnpm workspace; no dependencies.",
+  "type": "module",
+  "scripts": {
+    "verify": "node src/cli.ts verify",
+    "test": "node --test test/*.node-test.ts"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

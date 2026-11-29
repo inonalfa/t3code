@@ -1,0 +1,182 @@
+# ALFA event monitor (read-only MVP)
+
+A small, dependency-free Node process that watches T3 Code agents through the server's MCP
+`events/poll` endpoint and writes notifications to a local file (or any adapter you plug in). It
+reads. It never launches, messages, interrupts or retries a thread.
+
+It lives outside the pnpm workspace (`tools/` is not a workspace glob), so it adds no
+dependencies and does not touch `pnpm-lock.yaml`.
+
+```sh
+cd tools/alfa-event-monitor
+npm test          # node --test, Node >= 24, no install step
+npm run once      # one poll cycle, for a scheduler; exit 0 ok, 2 bad config, 3 halted
+npm start         # loop until SIGINT/SIGTERM or a halt
+```
+
+## What it does
+
+| Concern       | Behavior                                                                                                                                                                                                   |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Transport     | Outbound HTTPS `POST <env>/mcp`, JSON-RPC, `events/poll` once per event type. No listener, no webhook, no public endpoint.                                                                                 |
+| Events        | `thread.run_settled`, `thread.needs_input`, `thread.input_resolved`, filtered **server-side** to the project ids you name.                                                                                 |
+| Cursors       | One persisted cursor per event type. First run polls from `null` (from now) and baselines with `t3_thread_list`.                                                                                           |
+| Dedupe        | Durable. Events by `environment / thread / run-or-request / eventId`; notifications by `environment / thread / run-or-request / kind`. Bounded to 10,000 keys.                                             |
+| Gaps          | `truncated: true` on a poll that had a cursor (server restart, or more than 1,000 milestones buffered) triggers a reconcile with `t3_thread_list`. A periodic reconcile (default 5 min) is the safety net. |
+| Ordering      | A late, older `run_settled` can report a failure but never rewinds a thread. A resolution that arrives before its request is remembered, so nothing is shown as waiting.                                   |
+| Backoff       | Transient failures: 2 s doubling to 5 min, half jitter. "Degraded" alert after 5 consecutive failures, "recovered" when it clears.                                                                         |
+| Halts         | Credential rejected/expired (401, 403, `-32024`) or protocol rejected (404/400/406, `-32023`, `-32026`, `-32602`): one alert, then stop. It does not hammer the server.                                    |
+| Notifications | Written to a durable outbox first, then delivered. A failing adapter keeps them and retries on the next cycle, in order. Each has a stable `id` to use as an idempotency key.                              |
+
+### Reading the notifications
+
+No milestone says whether a task's goal was met, so the monitor never claims it. Every
+notification carries `taskSuccessVerified: false`.
+
+| `kind`                                            | Meaning                                                                                                       |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `turn_completed`                                  | The agent's turn ended without error and nothing is pending. **Not** "the task succeeded".                    |
+| `pending_subagents`                               | The turn ended but background tasks (subagents, commands, monitors) are still open. Not done.                 |
+| `turn_failed` (alert)                             | The run failed.                                                                                               |
+| `waiting_for_input` (attention)                   | The agent waits on a person's answer or approval. Not a failure.                                              |
+| `turn_interrupted`, `turn_cancelled`              | Stopped by someone or something.                                                                              |
+| `recovered`                                       | A run completed after an earlier failure on the same thread.                                                  |
+| `monitor_gap_reconciled`                          | Events may have been missed; states were re-read. Individual changes are reported as their own notifications. |
+| `monitor_degraded` / `monitor_recovered`          | The server was unreachable for a while / is back.                                                             |
+| `monitor_auth_required`, `monitor_protocol_error` | The monitor stopped. A person must act.                                                                       |
+
+Fields: `id, kind, severity (info|attention|alert), environmentId, threadId, projectId, runId, title,
+summary, occurredAt, source (event|reconcile|monitor), verified, taskSuccessVerified, detail`.
+`verified` says a read of the thread confirmed the state; the title is a read of the thread's title
+(up to 120 characters) and is **never logged**, only written to the notification.
+
+## Protocol facts this relies on
+
+Read from this repo's source (not from a live server):
+
+- `events/poll` is stateless: it takes `{ name, cursor, arguments, maxEvents }` and returns
+  `{ events, cursor, truncated, hasMore, nextPollMs }`. `cursor: null` means "from now".
+  Headers: `mcp-method`, `mcp-name` (the event type), `mcp-protocol-version: 2026-07-28`, and a
+  bearer token. ([`MilestoneEvents.ts`](../../apps/server/src/milestones/MilestoneEvents.ts),
+  [`MilestoneHub.ts`](../../apps/server/src/milestones/MilestoneHub.ts),
+  [`MilestoneEvents.test.ts`](../../apps/server/src/milestones/MilestoneEvents.test.ts))
+- Cursors are `epoch.sequence`. The buffer is memory only and holds 1,000 milestones; an old
+  epoch or an evicted position answers `truncated: true`. After a server restart the buffer is
+  empty, so a restart is always a gap.
+- **Leases exist only for webhook `events/subscribe`** (default 15 min, maximum 1 hour, with
+  `refreshBefore`). Polling has no lease to renew. This monitor does not use webhooks: they need a
+  public HTTPS callback, which has not been approved.
+- `t3_thread_list` and `t3_thread_read` are declared `reads` and are allowed to a read-only
+  grant; write tools are refused server-side with `capability_denied`
+  ([`McpToolAccess.ts`](../../apps/server/src/mcp/McpToolAccess.ts)). `t3_thread_read` is
+  annotated `Readonly: false` because it can mark a child's result delivered, but only when the
+  caller is itself a T3 thread; an outside client has no thread, so the read has no side effect.
+  The monitor still asks for one item of one character per read.
+- OAuth sign-ins are authorization-code only, with no refresh token, and last about 30 days
+  ([`McpOAuth.ts`](../../apps/server/src/auth/McpOAuth.ts)). Renewal is a person approving a new
+  sign-in; the monitor halts and says so when the old one stops working.
+
+Not verified: a run against a live T3 server (none was contacted). The tool-result envelope
+(`structuredContent`, `isError`) is taken from how other tests in the repo read tool results;
+confirm it on first contact (see the checklist below).
+
+## Safety properties
+
+- **Read-only by construction.** The client has no method that calls anything but `events/poll`,
+  `t3_thread_list` and `t3_thread_read`; any other tool name throws before a request is made.
+  Tests assert that a full scenario made no other call.
+- **Scoped.** `T3_MONITOR_PROJECT_IDS` is required and never defaulted. Only those projects are
+  polled, listed or read; events from elsewhere are dropped even if the server sent them. Snoozed
+  and archived threads and `T3_MONITOR_EXCLUDE_THREAD_IDS` are skipped silently. Subagent child
+  threads are not followed individually; their parent reports pending work.
+- **No secrets in output.** The token is read from a file (preferred) or an environment variable,
+  sent only to the configured origin, with redirects refused. Logs are one JSON line per event
+  with named fields only: ids, counts and short codes. They never contain thread titles, message
+  text, response bodies or the token (also redacted by value and by `Bearer …` shape).
+- **Never writes to T3.** The state file may not live under `.t3/userdata`. The default is
+  `./.alfa-event-monitor/state.json` (mode 0600, replaced atomically).
+- **URL.** `https`, or `http` on `localhost`/`127.0.0.1`, ending `/mcp`, no embedded credentials.
+
+## Configuration
+
+| Variable                                     | Required | Default                                                           |
+| -------------------------------------------- | -------- | ----------------------------------------------------------------- |
+| `T3_MONITOR_MCP_URL`                         | yes      | — `https://<environment-address>/mcp`                             |
+| `T3_MONITOR_TOKEN_FILE` / `T3_MONITOR_TOKEN` | one      | — (file preferred)                                                |
+| `T3_MONITOR_PROJECT_IDS`                     | yes      | — comma-separated, no default scope                               |
+| `T3_MONITOR_ENVIRONMENT_ID`                  | yes      | — a label; keys dedupe and state                                  |
+| `T3_MONITOR_EXCLUDE_THREAD_IDS`              | no       | none                                                              |
+| `T3_MONITOR_STATE_FILE`                      | no       | `./.alfa-event-monitor/state.json`                                |
+| `T3_MONITOR_NOTIFY_FILE`                     | no       | `notifications.jsonl` beside the state file; `-` writes to stdout |
+| `T3_MONITOR_RECONCILE_MS`                    | no       | 300000 (min 30000)                                                |
+| `T3_MONITOR_MIN_POLL_MS` / `MAX_POLL_MS`     | no       | 5000 / 120000 (the server's `nextPollMs` hint is clamped to this) |
+| `T3_MONITOR_DEGRADED_AFTER`                  | no       | 5 consecutive failures                                            |
+
+One monitor instance watches one environment (the server whose `/mcp` it polls). For another
+machine, run another instance with its own state file and `T3_MONITOR_ENVIRONMENT_ID`.
+
+## Getting a read-only credential (needs a person)
+
+The monitor does not obtain credentials. A person must:
+
+1. Open **Settings → Sharing & access** in T3 Code and approve an MCP sign-in as **Read only**.
+2. Put the resulting bearer token in a file readable only by the monitor's user and set
+   `T3_MONITOR_TOKEN_FILE`.
+3. Choose the project ids to watch.
+
+Open decision: this repo documents the interactive OAuth approval (PKCE), but no non-interactive
+way to hand its token to a script. `t3 auth session issue` exists, but it mints a general
+environment client session with broader scopes than "Read only", so it is not recommended here and
+was not run. A small PKCE helper run by the owner is the likely answer; it is not part of this MVP.
+
+### First-contact checklist
+
+Against a non-production environment, with one test project:
+
+1. `npm run once` with an empty project: expect exit 0 and no notifications.
+2. Let a throwaway thread fail, wait, and `npm run once`: expect one `turn_failed`, and that the
+   thread was not touched.
+3. Confirm the poll's `nextPollMs`, and that `t3_thread_read` and `t3_thread_list` return
+   `structuredContent` as assumed.
+4. Restart the T3 server; expect `monitor_gap_reconciled` on the next cycle.
+
+## Integrating with Control Tower
+
+The supported integration is local and pull-based:
+
+- **Tail the JSONL file** (`notifications.jsonl`). One JSON object per line, append-only. After a
+  crash between delivery and bookkeeping a line can appear twice; drop repeats by `id`.
+- **Or embed it**: `createMonitor({ …, adapter })` takes any
+  `{ name, deliver(notification): Promise<void> }`. Throw to refuse; the notification is kept and
+  offered again. `makeMemoryAdapter`, `makeStdoutAdapter` and `makeJsonlAdapter` are in
+  [`src/notify.ts`](./src/notify.ts).
+- Treat `taskSuccessVerified: false` literally. Whether a turn's work is acceptable is a judgment
+  Control Tower or a person makes, from the thread itself.
+
+**ChatGPT push is not part of this.** No mechanism for a local process to push into a ChatGPT
+session has been verified, so none is promised or built. Anything that sends data off this
+machine (a webhook, a public endpoint, a tunnel) is a separate decision that needs explicit
+approval, and its own design. The hourly ChatGPT read-only automation remains an independent
+backup; this monitor shares no state or code with it.
+
+## Known limits
+
+- Polling latency is up to `nextPollMs` (30 s by default, clamped to 5–120 s).
+- Pending-subagent completion is noticed at the next reconcile (default 5 min), because child
+  threads are muted from events by default.
+- An outbox over 500 entries drops informational notifications first, then the oldest; the count is
+  kept in the state file (`droppedNotifications`).
+- A server restart loses the in-memory milestone buffer; the reconcile covers changes in thread
+  state, but not a failure that was fixed and followed by a newer run while the server was down.
+- First contact with a thread is silent (a baseline), except that a thread already waiting on a
+  person is announced once.
+- Linked environments are not followed through one connection; run one instance per environment.
+
+## Hardening added in the integration review
+
+- The state file is validated in full. An unusable file is set aside, its undelivered notifications are kept, and a `monitor_state_reset` alert is sent once (threads are re-baselined, so a change made while state was lost may go unreported).
+- One monitor per state file (a pid lock); the file is flushed before the rename.
+- A notification the adapter keeps refusing is set aside as a dead letter once the adapter accepts the one behind it; an adapter outage keeps everything.
+- Reconcile never forgets a thread it merely could not page to. A settle seen only by reconcile carries no monitor clock, so server clock skew cannot drop a later completion.
+- Ids are bounded and printable, response bodies are capped at 5 MiB, and titles are stripped of control characters and marked `titleUntrusted`: a title is free text from a thread and must never be treated as an instruction by whatever reads the notification.
+- The JSONL adapter is a durable local record. It is **not** a notification to a person.
