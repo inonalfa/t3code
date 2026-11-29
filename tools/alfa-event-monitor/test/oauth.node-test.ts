@@ -2,52 +2,62 @@ import * as assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
-  buildReadonlyAuthorizationUrl,
+  buildMcpAuthorizationUrl,
   createPkce,
   parseReadonlyTokenResponse,
+  READ_ONLY_SCOPE,
 } from "../src/oauth.ts";
 
-describe("oauth contracts", () => {
-  it("builds a PKCE S256 authorization URL with read-only scopes only", () => {
+const base = {
+  issuerUrl: "https://t3.example.invalid/some/path",
+  clientId: "signed-client-id",
+  redirectUri: "http://127.0.0.1:43123/callback",
+  state: "state-1",
+};
+
+describe("MCP sign-in contract", () => {
+  it("builds the real endpoint with PKCE S256, the resource and no scope parameter", () => {
     const pkce = createPkce();
-    const url = new URL(
-      buildReadonlyAuthorizationUrl({
-        issuerUrl: "https://example.t3.codes",
-        clientId: "monitor-client",
-        redirectUri: "http://127.0.0.1:43123/callback",
-        state: "state-1",
-        scopes: ["events:read", "threads:read"],
-        codeChallenge: pkce.challenge,
-      }),
-    );
-    assert.equal(url.pathname, "/oauth/authorize");
+    const url = new URL(buildMcpAuthorizationUrl({ ...base, codeChallenge: pkce.challenge }));
+    assert.equal(url.origin + url.pathname, "https://t3.example.invalid/oauth/mcp/authorize");
     assert.equal(url.searchParams.get("code_challenge_method"), "S256");
     assert.equal(url.searchParams.get("response_type"), "code");
+    assert.equal(url.searchParams.get("resource"), "https://t3.example.invalid/mcp");
+    assert.equal(url.searchParams.has("scope"), false);
+    assert.match(pkce.verifier, /^[A-Za-z0-9\-._~]{43,128}$/);
   });
 
-  it("refuses non read-only scopes and refresh tokens", () => {
-    assert.throws(
-      () =>
-        buildReadonlyAuthorizationUrl({
-          issuerUrl: "https://example.t3.codes",
-          clientId: "monitor-client",
-          redirectUri: "http://127.0.0.1:43123/callback",
-          state: "s",
-          scopes: ["tools:write"],
-          codeChallenge: "x",
-        }),
-      /read-only scopes/,
-    );
-    assert.throws(
-      () =>
-        parseReadonlyTokenResponse({
-          access_token: "x",
-          token_type: "Bearer",
-          expires_in: 3600,
-          scope: "events:read",
-          refresh_token: "secret",
-        }),
-      /Refresh token is not supported/,
-    );
+  it("refuses an unusable redirect, a weak challenge and empty ids", () => {
+    const codeChallenge = createPkce().challenge;
+    for (const bad of [
+      { redirectUri: "http://example.invalid/callback" },
+      { redirectUri: "https://user:pw@example.invalid/callback" },
+      { redirectUri: "https://example.invalid/callback#frag" },
+      { clientId: " " },
+      { state: "" },
+      { codeChallenge: "plain" },
+    ]) {
+      assert.throws(() => buildMcpAuthorizationUrl({ ...base, codeChallenge, ...bad }));
+    }
+  });
+
+  it("accepts exactly a read-only bearer token and nothing broader", () => {
+    const good = { access_token: " tok ", token_type: "Bearer", expires_in: 3600 };
+    assert.deepEqual(parseReadonlyTokenResponse({ ...good, scope: READ_ONLY_SCOPE }), {
+      accessToken: "tok",
+      expiresInSec: 3600,
+    });
+    for (const bad of [
+      { ...good, scope: "orchestration:read orchestration:operate" },
+      { ...good, scope: "orchestration:operate" },
+      { ...good, scope: "tools:read" },
+      { ...good, scope: "" },
+      { ...good, scope: READ_ONLY_SCOPE, refresh_token: "secret" },
+      { ...good, scope: READ_ONLY_SCOPE, expires_in: "3600" },
+      { ...good, scope: READ_ONLY_SCOPE, token_type: "mac" },
+      { ...good, scope: READ_ONLY_SCOPE, access_token: "" },
+    ]) {
+      assert.throws(() => parseReadonlyTokenResponse(bad));
+    }
   });
 });

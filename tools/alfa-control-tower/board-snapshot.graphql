@@ -1,0 +1,94 @@
+query BoardSnapshot($login: String!, $number: Int!) {
+  user(login: $login) {
+    projectV2(number: $number) {
+      id
+      title
+      public
+      closed
+      fields(first: 50) {
+        totalCount
+        nodes {
+          __typename
+          ... on ProjectV2FieldCommon {
+            id
+            name
+          }
+          ... on ProjectV2SingleSelectField {
+            options {
+              id
+              name
+            }
+          }
+        }
+      }
+      views(first: 50) {
+        totalCount
+        nodes {
+          id
+          name
+          layout
+          filter
+        }
+      }
+      items(first: 100) {
+        totalCount
+        pageInfo {
+          hasNextPage
+        }
+        nodes {
+          id
+          type
+          isArchived
+          content {
+            __typename
+            ... on Issue {
+              id
+              number
+              url
+              state
+              stateReason
+              repository {
+                nameWithOwner
+              }
+            }
+            ... on PullRequest {
+              id
+              number
+              url
+              state
+              isDraft
+              headRefOid
+              repository {
+                nameWithOwner
+              }
+            }
+          }
+          fieldValues(first: 50) {
+            nodes {
+              __typename
+              ... on ProjectV2ItemFieldTextValue {
+                text
+                field {
+                  ... on ProjectV2FieldCommon {
+                    id
+                    name
+                  }
+                }
+              }
+              ... on ProjectV2ItemFieldSingleSelectValue {
+                name
+                optionId
+                field {
+                  ... on ProjectV2FieldCommon {
+                    id
+                    name
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
