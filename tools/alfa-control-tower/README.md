@@ -76,7 +76,7 @@ A thrown error makes the monitor retry the report (at-least-once; the router mak
 
 - `makeT3ExecutionAdapter` is a port, not a client: no implementation exists. It refuses an unusable intent as a definite `rejected`, forwards the router-chosen `instanceId` and `provider`, always sends `runtimeMode: "auto"`, and treats any reply that is not exactly a known shape as an unknown outcome. Two T3 facts block live use: MCP idempotency is scoped to the sign-in session (`client:<sessionId>`), so the same `clientRequestId` after a re-sign-in does not dedupe; and no MCP call looks a launch up by `clientRequestId`, so lookup stays "unknown" unless a client supplies one that really sees every launch.
 - `makeSignedWebhookChannel` models a signed accepted → delivered → human-ack flow and does no network I/O. It is enabled only at construction, redelivery never downgrades an acknowledged delivery, and `verify` needs the issued receipt, the same text and a fresh signed ack that names a content digest. Acceptance alone is never a human receipt. It is `simulated`: do not wire it as a production channel.
-- `parseReadonlyTokenResponse` and `buildMcpAuthorizationUrl` (in `alfa-event-monitor/src/oauth.ts`) are pure helpers for T3's MCP sign-in, not a flow. The server ignores any requested scope; the person picks the access level on the approval page, so the only enforcement is accepting a token whose scope is exactly `orchestration:read`.
+- T3 MCP sign-in now lives in `alfa-event-monitor` (`auth-cli`, `oauth-flow.ts`). The server ignores any requested scope; the person picks the access level on the approval page, so the only enforcement is accepting a token whose scope is exactly `orchestration:read` and revoking one that is not.
 
 ## Shadow preflight (board proposals, no writes)
 
@@ -101,20 +101,98 @@ Inputs, by default under `$ALFA_CONTROL_TOWER_HOME` or `~/.alfa-control-tower` (
 
 Rules that always hold: a finished, failed or blocked run never moves a task; **Done comes only from the source issue/PR** (closed as completed, or merged); a pending run moves only Todo → In Progress and never moves a task off Done; pull-request runs need a head SHA equal to the live head; any blocker withholds every proposal. Fixtures in `test/` are synthetic; mark any fixture `"synthetic": true`.
 
-## Read-only MCP first contact (owner steps; nothing here does it)
+## Live read-only event path (Shadow only)
 
-1. In T3 Code, approve a new MCP sign-in for the monitor and choose **Read-only** on the approval page (it grants only `orchestration:read`). The client registers itself at `/oauth/mcp/register`; its `client_id` is a signed value the server returns.
-2. Keep the resulting token in the monitor's own user-only secret location. This package never reads, mints or stores it.
-3. If the approval page shows any broader level, decline; `parseReadonlyTokenResponse` rejects such a token.
+```
+T3 server ──OAuth read-only token──> auth-cli ──> user-only credential file
+T3 server <──events/poll, t3_thread_list/read (reads only)── alfa-event-monitor ──> notifications.jsonl
+notifications.jsonl ──> run-event-feed-cli ──> events.json ──> shadow-cli (unchanged: reads, prints, writes nothing)
+```
+
+Everything is Shadow: nothing launches, writes to the board, sends a notice or calls a paid model, and active mode stays hard-disabled.
+
+### Commands
+
+Run each from its package directory.
+
+| Step      | Package              | Command                                                                           | Effect                                                                   |
+| --------- | -------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| Check     | `alfa-event-monitor` | `node src/auth-cli.ts discover --mcp-url URL`                                     | two public GETs of OAuth metadata; registers nothing                     |
+| Sign in   | `alfa-event-monitor` | `node src/auth-cli.ts login --mcp-url URL`                                        | **you** approve "Read only" in T3 Code; stores a user-only credential    |
+| Monitor   | `alfa-event-monitor` | `node src/cli.ts --once` (omit `--once` to loop)                                  | read-only polling and reconcile; appends `notifications.jsonl`           |
+| Feed      | `alfa-control-tower` | `node src/run-event-feed-cli.ts --environment UUID --allow-project ID`            | validates the log, writes `events.json` and its cursor; no network       |
+| Shadow    | `alfa-control-tower` | `node src/shadow-cli.ts --allow-repo OWNER/REPO --environment UUID --events PATH` | the existing preflight: reads files, prints proposals, writes nothing    |
+| Readiness | `alfa-control-tower` | `node src/readiness-cli.ts --environment UUID --mcp-url URL`                      | health of every stage, and what is live versus fixture; reads files only |
+
+The environment UUID is the first id in any `t3-thread://v2/<environment>/<thread>` session link. Use it as
+`T3_MONITOR_ENVIRONMENT_ID`, as `--environment`, and in the board's session links, so one canonical id joins every stage.
+
+### Owner steps (a person must do 2 and 3)
+
+1. Note the T3 MCP URL (`https://HOST/mcp`, or `http://127.0.0.1:PORT/mcp` on this machine), the environment UUID, and
+   the T3 project ids to watch. Keep the monitor's files in one directory (`ALFA_EVENT_MONITOR_HOME`).
+2. Run `auth-cli login`. Open the printed URL **in a browser on this machine**, sign in to T3 Code, choose
+   **Read only**, approve. If the page offers or defaults to anything broader, decline. A broader approval is
+   refused and revoked by the tool, but you should not have granted it.
+3. Run the monitor once and compare its first notification with the thread in T3 Code. This is the only step that
+   proves a real server was reached; no local file can.
+4. Run the feed, then `shadow-cli`, then `readiness-cli`, and read `liveEventVerification` in the last one.
+
+```powershell
+$env:ALFA_EVENT_MONITOR_HOME = "$HOME\.alfa-event-monitor"
+$env:T3_MONITOR_MCP_URL = "https://HOST/mcp"
+$env:T3_MONITOR_CREDENTIAL_FILE = "$env:ALFA_EVENT_MONITOR_HOME\credential.json"
+$env:T3_MONITOR_STATE_FILE = "$env:ALFA_EVENT_MONITOR_HOME\state.json"
+$env:T3_MONITOR_NOTIFY_FILE = "$env:ALFA_EVENT_MONITOR_HOME\notifications.jsonl"
+$env:T3_MONITOR_ENVIRONMENT_ID = "ENVIRONMENT-UUID"
+$env:T3_MONITOR_PROJECT_IDS = "PROJECT-ID"
+```
+
+### What the feed guarantees
+
+- Only monitor notifications that pass `parseMonitorNotification`: right environment, allowed project, thread not
+  excluded, a verified read, `taskSuccessVerified: false`, from the monitor's `event` or `reconcile` source.
+- Four fields per event: id, thread, run state, time. Titles, summaries and details are never copied, so a thread's
+  text cannot reach a decision. `turn_completed` becomes `completed`, meaning only that a turn ended. **No task is ever
+  inferred complete**: Done still comes only from the source issue or pull request.
+- Cursor, dedupe and retention persist in `feed-state.json` (a byte offset, a first-line anchor, a bounded id set).
+  It is idempotent across restarts and crashes (output is written before the cursor), rereads from the start if the log
+  shrinks or is replaced, and sets aside a corrupt cursor and rebuilds from the log.
+- An event ahead of the local clock by more than 5 minutes is held and released when the clock catches up; held for
+  24 hours it is dropped as a clock fault. Malformed and oversized lines are counted; a mostly malformed log blocks.
+- Mapping to tasks stays in the preflight: a thread counts only through the board's own session link or an explicit
+  ownership file. A run on any other thread is a blocker, never a guess.
+
+### Rollback
+
+Nothing here changes T3, the board or the repository, so rollback removes only what was added:
+
+1. Stop the monitor (Ctrl+C, or remove the scheduled task you created).
+2. `node src/auth-cli.ts logout --mcp-url URL` revokes the token at the server and deletes the credential file
+   (`--local-only` skips the server call). You can also revoke it in T3 Code under **Settings → Sharing & access**.
+3. Delete `feed-state.json`, `events.json`, `state.json` and `notifications.jsonl`, or leave them; nothing reads them unprompted.
+
+### Verified, and not
+
+| Claim                                                                        | Status                                                                                |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| OAuth flow, credential storage, monitor, feed and Shadow behave as described | proven by the tests below against a **synthetic** server and fixtures                 |
+| Windows ACL lock; refusing a file another account can read                   | exercised against the real OS on Windows; scripted `icacls` and POSIX modes elsewhere |
+| The flow matches T3's server contract                                        | read from `McpOAuth.ts` and `environmentHttp.ts`; **not** run against a live server   |
+| A real server's events are accepted by this monitor and feed                 | **not verified**: needs the person's read-only sign-in above, then `--once`           |
+| The installed T3 version matches this repository's source                    | **not verified**; `discover` against your install is the read-only check              |
+
+`readiness-cli` reports `liveEventVerification` as `blocked_no_usable_credential`, `fixture_only`,
+`credential_present_but_no_monitor_contact_recorded`, or `monitor_state_shows_contact_unauthenticated_local_file`. The
+last is evidence, not proof: it is read from local files that anyone could have written.
 
 ## Owner action checklist (no live side effects in this package)
 
-1. Complete the read-only sign-in above for the monitor.
-2. Decide where run events come from; nothing feeds `events.json` yet.
-3. Provide a separately authorised operation credential for execution writes, and a launch lookup T3 does not offer today.
-4. Choose and validate a real human-receipt channel.
-5. Approve scoped paid fallback consent per project.
-6. Keep active mode disabled until all of that is built and reviewed.
+1. Complete the read-only sign-in above and the first `--once` comparison.
+2. Provide a separately authorised operation credential for execution writes, and a launch lookup T3 does not offer today.
+3. Choose and validate a real human-receipt channel.
+4. Approve scoped paid fallback consent per project.
+5. Keep active mode disabled until all of that is built and reviewed.
 
 ## Verification
 

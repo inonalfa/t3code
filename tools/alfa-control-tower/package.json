@@ -6,7 +6,9 @@
   "type": "module",
   "scripts": {
     "test": "node --test test/*.node-test.ts",
-    "shadow": "node src/shadow-cli.ts"
+    "shadow": "node src/shadow-cli.ts",
+    "feed": "node src/run-event-feed-cli.ts",
+    "readiness": "node src/readiness-cli.ts"
   },
   "engines": {
     "node": ">=24"
