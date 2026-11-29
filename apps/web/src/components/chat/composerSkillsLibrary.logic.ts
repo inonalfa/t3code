@@ -15,14 +15,21 @@ export function buildSkillInsertion(
 ) {
   const available = getInvocableLibrarySkills(skills);
   const requested = [...new Set(names)];
-  if (!requested.length || requested.some((name) => !available.some((skill) => skill.name === name))) {
+  if (
+    !requested.length ||
+    requested.some((name) => !available.some((skill) => skill.name === name))
+  ) {
     return null;
   }
-  const existing = new Set(Array.from(matchInlineSkills(prompt, available), (match) => match.skill.name));
+  const existing = new Set(
+    Array.from(matchInlineSkills(prompt, available), (match) => match.skill.name),
+  );
   const additions = requested.filter((name) => !existing.has(name));
   // Append at the draft boundary so an existing rich-text token cannot be split.
   const text = additions.length
-    ? (prompt && !/\s$/.test(prompt) ? " " : "") + additions.map((name) => `$${name}`).join(" ") + " "
+    ? (prompt && !/\s$/.test(prompt) ? " " : "") +
+      additions.map((name) => `$${name}`).join(" ") +
+      " "
     : "";
   return { start: prompt.length, end: prompt.length, text };
 }

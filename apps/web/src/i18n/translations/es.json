@@ -13225,5 +13225,13 @@
   "9a0d4e2bbb72187d": "Para tomar un bloque, pulsa Espacio o Intro. Muévelo con las flechas, suéltalo con Espacio o Intro y cancela con Escape.",
   "e4ed2fe1630d8098": "{item} está sobre {target}.",
   "b0fd34adb523d69c": "{item} se soltó en {target}.",
-  "f8dbc1bf18416476": "{item} vuelve a su lugar."
+  "f8dbc1bf18416476": "{item} vuelve a su lugar.",
+  "a133e14731aa61a0": "Biblioteca de skills",
+  "bdf6c42581fca429": "Buscar skills",
+  "89b6ee724a561546": "Skills disponibles",
+  "5cd3ec3798e60511": "No hay skills coincidentes",
+  "2595aced4d2ca6b3": "No hay skills disponibles para este proveedor y espacio de trabajo",
+  "9228c16e85252f53": "El borrador o las skills han cambiado. Inténtalo de nuevo.",
+  "02155a6c2ff34c49": "{count} seleccionadas",
+  "b6e8dd13d6d871ed": "Añadir al borrador"
 }

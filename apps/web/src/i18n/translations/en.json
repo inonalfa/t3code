@@ -13238,5 +13238,13 @@
   "9a0d4e2bbb72187d": "To pick up a block, press Space or Enter. Use the arrow keys to move it, Space or Enter to drop it, and Escape to cancel.",
   "e4ed2fe1630d8098": "{item} is over {target}.",
   "b0fd34adb523d69c": "Dropped {item} at {target}.",
-  "f8dbc1bf18416476": "{item} is back in its place."
+  "f8dbc1bf18416476": "{item} is back in its place.",
+  "a133e14731aa61a0": "Skills library",
+  "bdf6c42581fca429": "Search skills",
+  "89b6ee724a561546": "Available skills",
+  "5cd3ec3798e60511": "No matching skills",
+  "2595aced4d2ca6b3": "No available skills for this provider and workspace",
+  "9228c16e85252f53": "The draft or skills changed. Please try again.",
+  "02155a6c2ff34c49": "{count} selected",
+  "b6e8dd13d6d871ed": "Add to draft"
 }

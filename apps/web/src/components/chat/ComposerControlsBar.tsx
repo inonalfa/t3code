@@ -274,12 +274,18 @@ export function ComposerControlsBar(props: {
       {composerModelPicker}
       {props.skillsLibrary && props.onApplySkillsLibrary ? (
         <ComposerSkillsLibrary
-          key={JSON.stringify([props.skillsLibraryKey, props.skillsLibraryDisabled, modelPickerOpen])}
+          key={JSON.stringify([
+            props.skillsLibraryKey,
+            props.skillsLibraryDisabled,
+            modelPickerOpen,
+          ])}
           skills={props.skillsLibrary}
           model={selectedModel}
           size={controlSize}
           scanning={props.skillsLibraryScanning ?? false}
-          disabled={Boolean(props.skillsLibraryDisabled || composerControlsHidden || modelPickerOpen)}
+          disabled={Boolean(
+            props.skillsLibraryDisabled || composerControlsHidden || modelPickerOpen,
+          )}
           onApply={props.onApplySkillsLibrary}
         />
       ) : null}

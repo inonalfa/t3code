@@ -43,18 +43,23 @@ export function ComposerSkillsLibrary(props: {
         type="button"
         disabled={props.disabled}
         aria-label={gt("Skills library")}
-        title={gt("Skills library")}
         data-chat-composer-skills-library="true"
         aria-pressed={open && !props.disabled}
       >
         <LibraryBigIcon aria-hidden="true" />
         <span className="hidden text-xs sm:inline">{skills.length}</span>
       </PopoverTrigger>
-      <PopoverPopup side="top" align="end" width="md" padding="compact" aria-label={gt("Skills library")}>
+      <PopoverPopup
+        side="top"
+        align="end"
+        width="md"
+        padding="compact"
+        aria-label={gt("Skills library")}
+      >
         <div className="space-y-3">
           <div className="space-y-1">
             <PopoverTitle>{gt("Skills library")}</PopoverTitle>
-            <p className="truncate text-xs text-muted-foreground" title={props.model}>{props.model}</p>
+            <p className="break-all text-xs text-muted-foreground">{props.model}</p>
           </div>
           <Input
             type="search"
@@ -72,7 +77,9 @@ export function ComposerSkillsLibrary(props: {
           />
           <div className="max-h-64 space-y-1 overflow-y-auto" aria-label={gt("Available skills")}>
             {props.scanning ? (
-              <p role="status" className="text-xs text-muted-foreground">{gt("Searching workspace skills...")}</p>
+              <p role="status" className="text-xs text-muted-foreground">
+                {gt("Searching workspace skills...")}
+              </p>
             ) : null}
             {visible.map((skill) => {
               const checked = validSelected.includes(skill.name);
@@ -81,34 +88,49 @@ export function ComposerSkillsLibrary(props: {
                   key={skill.name}
                   type="button"
                   aria-pressed={checked}
-                  className="flex w-full cursor-pointer items-start gap-2 rounded-md p-2 text-start outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                  className="flex w-full cursor-pointer items-start gap-2 rounded-md p-2 text-start outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   onClick={() => {
                     setFailed(false);
                     setSelected((old) =>
-                      checked ? old.filter((name) => name !== skill.name) : [...new Set([...old, skill.name])],
+                      checked
+                        ? old.filter((name) => name !== skill.name)
+                        : [...new Set([...old, skill.name])],
                     );
                   }}
                 >
                   <CheckboxMark checked={checked} />
                   <span className="min-w-0 flex-1">
-                    <span className="block break-words text-sm font-medium">{formatProviderSkillDisplayName(skill)}</span>
-                    <span className="block break-words text-xs text-muted-foreground">{skill.name}{skill.scope ? ` · ${skill.scope}` : ""}</span>
-                    <span className="block break-words text-xs text-muted-foreground">{skill.shortDescription ?? skill.description ?? ""}</span>
+                    <span className="block break-words text-sm font-medium">
+                      {formatProviderSkillDisplayName(skill)}
+                    </span>
+                    <span className="block break-words text-xs text-muted-foreground">
+                      {skill.name}
+                      {skill.scope ? ` · ${skill.scope}` : ""}
+                    </span>
+                    <span className="block break-words text-xs text-muted-foreground">
+                      {skill.shortDescription ?? skill.description ?? ""}
+                    </span>
                   </span>
                 </button>
               );
             })}
             {!visible.length && !props.scanning ? (
               <p className="p-2 text-sm text-muted-foreground">
-                {query.trim() ? gt("No matching skills") : gt("No available skills for this provider and workspace")}
+                {query.trim()
+                  ? gt("No matching skills")
+                  : gt("No available skills for this provider and workspace")}
               </p>
             ) : null}
           </div>
           {failed ? (
-            <p role="alert" className="text-xs text-destructive">{gt("The draft or skills changed. Please try again.")}</p>
+            <p role="alert" className="text-xs text-destructive">
+              {gt("The draft or skills changed. Please try again.")}
+            </p>
           ) : null}
           <div className="flex items-center justify-between gap-2 border-t border-border pt-2">
-            <span className="text-xs text-muted-foreground">{gt("{count} selected", { count: validSelected.length })}</span>
+            <span className="text-xs text-muted-foreground">
+              {gt("{count} selected", { count: validSelected.length })}
+            </span>
             <Button
               type="button"
               size="sm"

@@ -13230,5 +13230,13 @@
   "9a0d4e2bbb72187d": "Pour saisir un bloc, appuie sur Espace ou Entrée. Déplace-le avec les flèches, dépose-le avec Espace ou Entrée, et annule avec Échap.",
   "e4ed2fe1630d8098": "{item} est au-dessus de {target}.",
   "b0fd34adb523d69c": "{item} déposé sur {target}.",
-  "f8dbc1bf18416476": "{item} est revenu à sa place."
+  "f8dbc1bf18416476": "{item} est revenu à sa place.",
+  "a133e14731aa61a0": "Bibliothèque de skills",
+  "bdf6c42581fca429": "Rechercher des skills",
+  "89b6ee724a561546": "Skills disponibles",
+  "5cd3ec3798e60511": "Aucun skill correspondant",
+  "2595aced4d2ca6b3": "Aucun skill disponible pour ce fournisseur et cet espace de travail",
+  "9228c16e85252f53": "Le brouillon ou les skills ont changé. Réessaie.",
+  "02155a6c2ff34c49": "{count} sélectionné(s)",
+  "b6e8dd13d6d871ed": "Ajouter au brouillon"
 }
