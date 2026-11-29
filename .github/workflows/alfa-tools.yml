@@ -1,0 +1,60 @@
+# Checks for the ALFA tools under tools/ (event monitor, billing router, control tower).
+# They live outside the pnpm workspace and have no runtime dependencies; only the check
+# toolchain (typescript, oxlint, oxfmt) is installed, from tools/package-lock.json.
+# Read-only: no secrets, no deployment, no network beyond the npm registry.
+name: ALFA tools
+
+on:
+  pull_request:
+    paths:
+      - "tools/**"
+      - ".github/workflows/alfa-tools.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "tools/**"
+      - ".github/workflows/alfa-tools.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: alfa-tools-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Typecheck, lint, format, test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: tools
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: tools
+
+      - name: Setup Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+
+      - name: Install check toolchain
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Typecheck (strict)
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Format
+        run: npm run fmt:check
+
+      - name: Test
+        run: npm test

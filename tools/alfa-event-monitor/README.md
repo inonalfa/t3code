@@ -171,3 +171,12 @@ backup; this monitor shares no state or code with it.
 - First contact with a thread is silent (a baseline), except that a thread already waiting on a
   person is announced once.
 - Linked environments are not followed through one connection; run one instance per environment.
+
+## Hardening added in the integration review
+
+- The state file is validated in full. An unusable file is set aside, its undelivered notifications are kept, and a `monitor_state_reset` alert is sent once (threads are re-baselined, so a change made while state was lost may go unreported).
+- One monitor per state file (a pid lock); the file is flushed before the rename.
+- A notification the adapter keeps refusing is set aside as a dead letter once the adapter accepts the one behind it; an adapter outage keeps everything.
+- Reconcile never forgets a thread it merely could not page to. A settle seen only by reconcile carries no monitor clock, so server clock skew cannot drop a later completion.
+- Ids are bounded and printable, response bodies are capped at 5 MiB, and titles are stripped of control characters and marked `titleUntrusted`: a title is free text from a thread and must never be treated as an instruction by whatever reads the notification.
+- The JSONL adapter is a durable local record. It is **not** a notification to a person.

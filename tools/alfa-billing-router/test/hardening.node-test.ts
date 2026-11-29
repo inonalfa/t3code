@@ -127,6 +127,39 @@ describe("plans cannot go stale into a dispatch", () => {
   });
 });
 
+describe("an authorized plan is re-checked when it is dispatched", () => {
+  it("is void once the task has moved on since it was planned", async () => {
+    const h = makeHarness();
+    const plan = await h.router.planRun(req());
+    assert.equal(plan.status, "authorized");
+    if (plan.status !== "authorized") return;
+    await h.store.transact((s) => {
+      s.tasks["task-1"]!.runSeq += 1;
+    });
+    assert.deepEqual(await h.router.commitDispatch(plan.plan.planId), {
+      ok: false,
+      reason: "plan_stale",
+    });
+    assert.equal(h.store.read().plans[plan.plan.planId]!.status, "revoked");
+  });
+
+  it("is void for paid use once the subscription is no longer exhausted", async () => {
+    const h = makeHarness();
+    await runOnce(h, { outcome: "failed", failure: QUOTA_FAILURE, checkpoint: CHECKPOINT });
+    const plan = await h.router.planRun(req());
+    assert.equal(plan.status, "authorized");
+    if (plan.status !== "authorized") return;
+    await h.store.transact((s) => {
+      s.subscription.status = "ok";
+    });
+    assert.deepEqual(await h.router.commitDispatch(plan.plan.planId), {
+      ok: false,
+      reason: "plan_stale",
+    });
+    assert.equal(h.store.read().tasks["task-1"]!.activeRunId, null);
+  });
+});
+
 describe("state file", () => {
   it("fails closed, without spending, when the state file is damaged", async () => {
     const h = makeHarness();
