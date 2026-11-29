@@ -16,34 +16,34 @@ npm start         # loop until SIGINT/SIGTERM or a halt
 
 ## What it does
 
-| Concern       | Behavior                                                                                                                                                                                       |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Transport     | Outbound HTTPS `POST <env>/mcp`, JSON-RPC, `events/poll` once per event type. No listener, no webhook, no public endpoint.                                                                     |
-| Events        | `thread.run_settled`, `thread.needs_input`, `thread.input_resolved`, filtered **server-side** to the project ids you name.                                                                      |
-| Cursors       | One persisted cursor per event type. First run polls from `null` (from now) and baselines with `t3_thread_list`.                                                                               |
-| Dedupe        | Durable. Events by `environment / thread / run-or-request / eventId`; notifications by `environment / thread / run-or-request / kind`. Bounded to 10,000 keys.                                    |
+| Concern       | Behavior                                                                                                                                                                                                   |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Transport     | Outbound HTTPS `POST <env>/mcp`, JSON-RPC, `events/poll` once per event type. No listener, no webhook, no public endpoint.                                                                                 |
+| Events        | `thread.run_settled`, `thread.needs_input`, `thread.input_resolved`, filtered **server-side** to the project ids you name.                                                                                 |
+| Cursors       | One persisted cursor per event type. First run polls from `null` (from now) and baselines with `t3_thread_list`.                                                                                           |
+| Dedupe        | Durable. Events by `environment / thread / run-or-request / eventId`; notifications by `environment / thread / run-or-request / kind`. Bounded to 10,000 keys.                                             |
 | Gaps          | `truncated: true` on a poll that had a cursor (server restart, or more than 1,000 milestones buffered) triggers a reconcile with `t3_thread_list`. A periodic reconcile (default 5 min) is the safety net. |
-| Ordering      | A late, older `run_settled` can report a failure but never rewinds a thread. A resolution that arrives before its request is remembered, so nothing is shown as waiting.                        |
-| Backoff       | Transient failures: 2 s doubling to 5 min, half jitter. "Degraded" alert after 5 consecutive failures, "recovered" when it clears.                                                              |
-| Halts         | Credential rejected/expired (401, 403, `-32024`) or protocol rejected (404/400/406, `-32023`, `-32026`, `-32602`): one alert, then stop. It does not hammer the server.                           |
-| Notifications | Written to a durable outbox first, then delivered. A failing adapter keeps them and retries on the next cycle, in order. Each has a stable `id` to use as an idempotency key.                    |
+| Ordering      | A late, older `run_settled` can report a failure but never rewinds a thread. A resolution that arrives before its request is remembered, so nothing is shown as waiting.                                   |
+| Backoff       | Transient failures: 2 s doubling to 5 min, half jitter. "Degraded" alert after 5 consecutive failures, "recovered" when it clears.                                                                         |
+| Halts         | Credential rejected/expired (401, 403, `-32024`) or protocol rejected (404/400/406, `-32023`, `-32026`, `-32602`): one alert, then stop. It does not hammer the server.                                    |
+| Notifications | Written to a durable outbox first, then delivered. A failing adapter keeps them and retries on the next cycle, in order. Each has a stable `id` to use as an idempotency key.                              |
 
 ### Reading the notifications
 
 No milestone says whether a task's goal was met, so the monitor never claims it. Every
 notification carries `taskSuccessVerified: false`.
 
-| `kind`                                         | Meaning                                                                                                    |
-| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `turn_completed`                               | The agent's turn ended without error and nothing is pending. **Not** "the task succeeded".                 |
-| `pending_subagents`                            | The turn ended but background tasks (subagents, commands, monitors) are still open. Not done.              |
-| `turn_failed` (alert)                          | The run failed.                                                                                            |
-| `waiting_for_input` (attention)                | The agent waits on a person's answer or approval. Not a failure.                                           |
-| `turn_interrupted`, `turn_cancelled`           | Stopped by someone or something.                                                                           |
-| `recovered`                                    | A run completed after an earlier failure on the same thread.                                               |
-| `monitor_gap_reconciled`                       | Events may have been missed; states were re-read. Individual changes are reported as their own notifications. |
-| `monitor_degraded` / `monitor_recovered`       | The server was unreachable for a while / is back.                                                          |
-| `monitor_auth_required`, `monitor_protocol_error` | The monitor stopped. A person must act.                                                                  |
+| `kind`                                            | Meaning                                                                                                       |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `turn_completed`                                  | The agent's turn ended without error and nothing is pending. **Not** "the task succeeded".                    |
+| `pending_subagents`                               | The turn ended but background tasks (subagents, commands, monitors) are still open. Not done.                 |
+| `turn_failed` (alert)                             | The run failed.                                                                                               |
+| `waiting_for_input` (attention)                   | The agent waits on a person's answer or approval. Not a failure.                                              |
+| `turn_interrupted`, `turn_cancelled`              | Stopped by someone or something.                                                                              |
+| `recovered`                                       | A run completed after an earlier failure on the same thread.                                                  |
+| `monitor_gap_reconciled`                          | Events may have been missed; states were re-read. Individual changes are reported as their own notifications. |
+| `monitor_degraded` / `monitor_recovered`          | The server was unreachable for a while / is back.                                                             |
+| `monitor_auth_required`, `monitor_protocol_error` | The monitor stopped. A person must act.                                                                       |
 
 Fields: `id, kind, severity (info|attention|alert), environmentId, threadId, projectId, runId, title,
 summary, occurredAt, source (event|reconcile|monitor), verified, taskSuccessVerified, detail`.
@@ -99,18 +99,18 @@ confirm it on first contact (see the checklist below).
 
 ## Configuration
 
-| Variable                         | Required | Default                                    |
-| -------------------------------- | -------- | ------------------------------------------ |
-| `T3_MONITOR_MCP_URL`             | yes      | — `https://<environment-address>/mcp`      |
-| `T3_MONITOR_TOKEN_FILE` / `T3_MONITOR_TOKEN` | one | — (file preferred)                    |
-| `T3_MONITOR_PROJECT_IDS`         | yes      | — comma-separated, no default scope        |
-| `T3_MONITOR_ENVIRONMENT_ID`      | yes      | — a label; keys dedupe and state           |
-| `T3_MONITOR_EXCLUDE_THREAD_IDS`  | no       | none                                       |
-| `T3_MONITOR_STATE_FILE`          | no       | `./.alfa-event-monitor/state.json`         |
-| `T3_MONITOR_NOTIFY_FILE`         | no       | `notifications.jsonl` beside the state file; `-` writes to stdout |
-| `T3_MONITOR_RECONCILE_MS`        | no       | 300000 (min 30000)                         |
-| `T3_MONITOR_MIN_POLL_MS` / `MAX_POLL_MS` | no | 5000 / 120000 (the server's `nextPollMs` hint is clamped to this) |
-| `T3_MONITOR_DEGRADED_AFTER`      | no       | 5 consecutive failures                     |
+| Variable                                     | Required | Default                                                           |
+| -------------------------------------------- | -------- | ----------------------------------------------------------------- |
+| `T3_MONITOR_MCP_URL`                         | yes      | — `https://<environment-address>/mcp`                             |
+| `T3_MONITOR_TOKEN_FILE` / `T3_MONITOR_TOKEN` | one      | — (file preferred)                                                |
+| `T3_MONITOR_PROJECT_IDS`                     | yes      | — comma-separated, no default scope                               |
+| `T3_MONITOR_ENVIRONMENT_ID`                  | yes      | — a label; keys dedupe and state                                  |
+| `T3_MONITOR_EXCLUDE_THREAD_IDS`              | no       | none                                                              |
+| `T3_MONITOR_STATE_FILE`                      | no       | `./.alfa-event-monitor/state.json`                                |
+| `T3_MONITOR_NOTIFY_FILE`                     | no       | `notifications.jsonl` beside the state file; `-` writes to stdout |
+| `T3_MONITOR_RECONCILE_MS`                    | no       | 300000 (min 30000)                                                |
+| `T3_MONITOR_MIN_POLL_MS` / `MAX_POLL_MS`     | no       | 5000 / 120000 (the server's `nextPollMs` hint is clamped to this) |
+| `T3_MONITOR_DEGRADED_AFTER`                  | no       | 5 consecutive failures                                            |
 
 One monitor instance watches one environment (the server whose `/mcp` it polls). For another
 machine, run another instance with its own state file and `T3_MONITOR_ENVIRONMENT_ID`.

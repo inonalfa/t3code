@@ -312,7 +312,7 @@ describe("offline, credential expiry and recovery", () => {
     env.fake.settled("t1", "run-1", "failed", at("10:01:00"));
     const original = env.fake.fetch;
     env.fake.fetch = async (input, init) =>
-      (init?.headers as Record<string, string>)["mcp-method"] === "tools/call"
+      (init?.headers as Record<string, string> | undefined)?.["mcp-method"] === "tools/call"
         ? new Response("", { status: 403 })
         : original(input, init);
     assert.equal((await env.monitor.cycle()).halted, true);

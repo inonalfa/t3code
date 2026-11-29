@@ -1,7 +1,12 @@
 export { classifyFailure, TRANSIENT_KINDS } from "./classify.ts";
 export { DEFAULT_POLICY, parseConsentGrant, parsePolicy, parseRouterConfig } from "./config.ts";
 export type { RouterFileConfig } from "./config.ts";
-export { describeEnv, factsFromT3Snapshot, parseCliAuthStatus, verifyIdentity } from "./identity.ts";
+export {
+  describeEnv,
+  factsFromT3Snapshot,
+  parseCliAuthStatus,
+  verifyIdentity,
+} from "./identity.ts";
 export { makeFileChannel, makeMemoryChannel, notificationId } from "./notify.ts";
 export { backoffMs, decide } from "./policy.ts";
 export type { ActiveDecision, BlockReason, Decision, DecideInput } from "./policy.ts";

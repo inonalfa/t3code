@@ -24,7 +24,11 @@ const AFTER_COOLDOWN = Date.parse("2026-12-01T16:00:00.000Z");
 
 /** Leaves the subscription exhausted, with a checkpoint on the failed run. */
 async function exhaust(harness: Harness, task = "task-1") {
-  const r = await runOnce(harness, { outcome: "failed", failure: QUOTA_FAILURE, checkpoint: CHECKPOINT }, task);
+  const r = await runOnce(
+    harness,
+    { outcome: "failed", failure: QUOTA_FAILURE, checkpoint: CHECKPOINT },
+    task,
+  );
   assert.equal(r.settled?.kind, "subscription_quota_exhausted");
   return r;
 }
@@ -54,7 +58,10 @@ describe("subscription first", () => {
 
   it("rejects a malformed request", async () => {
     h = makeHarness();
-    assert.deepEqual(await h.router.planRun({ ...req(), model: " " }), { status: "blocked", reason: "invalid_request" });
+    assert.deepEqual(await h.router.planRun({ ...req(), model: " " }), {
+      status: "blocked",
+      reason: "invalid_request",
+    });
   });
 });
 
@@ -124,7 +131,10 @@ describe("paid fallback after confirmed subscription exhaustion", () => {
     await exhaust(h);
     h.channel.failDelivery = true;
     const planned = await h.router.planRun(req());
-    assert.deepEqual([planned.status, (planned as { reason?: string }).reason], ["blocked", "notification_failed"]);
+    assert.deepEqual(
+      [planned.status, (planned as { reason?: string }).reason],
+      ["blocked", "notification_failed"],
+    );
     assert.equal(Object.values(h.store.read().plans).filter((p) => p.provider === "api").length, 0);
     assert.equal(Object.values(h.store.read().outbox)[0]!.status, "pending");
   });
@@ -179,9 +189,19 @@ describe("paid fallback after confirmed subscription exhaustion", () => {
       h = makeHarness();
       await runOnce(h, { outcome: "failed", failure, checkpoint: CHECKPOINT });
       const next = await h.router.planRun(req());
-      if (next.status === "authorized") assert.equal(next.plan.provider, "subscription", JSON.stringify(failure));
-      assert.equal([...h.channel.delivered.values()].some((n) => n.kind.startsWith("paid_") && n.kind !== "paid_fallback_blocked"), false);
-      assert.equal(Object.values(h.store.read().plans).some((p) => p.provider === "api"), false, JSON.stringify(failure));
+      if (next.status === "authorized")
+        assert.equal(next.plan.provider, "subscription", JSON.stringify(failure));
+      assert.equal(
+        [...h.channel.delivered.values()].some(
+          (n) => n.kind.startsWith("paid_") && n.kind !== "paid_fallback_blocked",
+        ),
+        false,
+      );
+      assert.equal(
+        Object.values(h.store.read().plans).some((p) => p.provider === "api"),
+        false,
+        JSON.stringify(failure),
+      );
       h.cleanup();
     }
   });
@@ -210,8 +230,15 @@ describe("paid fallback after confirmed subscription exhaustion", () => {
     const api = await runOnce(h, { outcome: "completed" });
     assert.equal(api.planned.status === "authorized" && api.planned.plan.provider, "api");
     h.clock.t = AFTER_COOLDOWN;
-    const trial = await runOnce(h, { outcome: "failed", failure: QUOTA_FAILURE, checkpoint: CHECKPOINT });
-    assert.equal(trial.planned.status === "authorized" && trial.planned.plan.reason, "trial_after_cooldown");
+    const trial = await runOnce(h, {
+      outcome: "failed",
+      failure: QUOTA_FAILURE,
+      checkpoint: CHECKPOINT,
+    });
+    assert.equal(
+      trial.planned.status === "authorized" && trial.planned.plan.reason,
+      "trial_after_cooldown",
+    );
     const again = await h.router.planRun(req());
     assert.equal((again as { reason?: string }).reason, "fallback_budget_exhausted");
   });
@@ -227,7 +254,7 @@ describe("no silent paid spend", () => {
     assert.equal(second.planned.status === "authorized" && second.planned.plan.provider, "api");
     const kinds = [...h.channel.delivered.values()].map((n) => n.kind);
     assert.deepEqual(kinds, ["paid_fallback_started", "paid_run_continuing"]);
-    const ids = new Set([...h.channel.delivered.keys()]);
+    const ids = new Set(h.channel.delivered.keys());
     assert.equal(ids.size, 2);
   });
 
@@ -240,13 +267,19 @@ describe("no silent paid spend", () => {
     await h.store.transact((s) => {
       s.outbox[planned.plan.eventId!]!.status = "pending";
     });
-    assert.deepEqual(await h.router.commitDispatch(planned.plan.planId), { ok: false, reason: "notification_not_delivered" });
+    assert.deepEqual(await h.router.commitDispatch(planned.plan.planId), {
+      ok: false,
+      reason: "notification_not_delivered",
+    });
   });
 
   it("retries a transient API failure under a paid_retry notice, bounded", async () => {
     h = makeHarness();
     await exhaust(h);
-    const failed = await runOnce(h, { outcome: "failed", failure: { providerClass: "transport_error" } });
+    const failed = await runOnce(h, {
+      outcome: "failed",
+      failure: { providerClass: "transport_error" },
+    });
     assert.equal(failed.planned.status === "authorized" && failed.planned.plan.provider, "api");
     h.clock.t += 31_000;
     const retry = await h.router.planRun(req());
@@ -257,7 +290,10 @@ describe("no silent paid spend", () => {
   it("stops at a provider-side API cap without retrying or switching", async () => {
     h = makeHarness();
     await exhaust(h);
-    await runOnce(h, { outcome: "failed", failure: { httpStatus: 400, message: "Your credit balance is too low" } });
+    await runOnce(h, {
+      outcome: "failed",
+      failure: { httpStatus: 400, message: "Your credit balance is too low" },
+    });
     const next = await h.router.planRun(req());
     assert.equal((next as { reason?: string }).reason, "api_cap_exhausted");
   });
@@ -274,7 +310,10 @@ describe("bounded retries and backoff", () => {
       if (planned.status !== "authorized") return;
       assert.equal(planned.plan.reason, "retry_transient");
       delays.push(Date.parse(planned.plan.notBefore!) - h.clock.t);
-      assert.deepEqual(await h.router.commitDispatch(planned.plan.planId), { ok: false, reason: "too_early" });
+      assert.deepEqual(await h.router.commitDispatch(planned.plan.planId), {
+        ok: false,
+        reason: "too_early",
+      });
       h.clock.t += delays.at(-1)!;
       const dispatched = await h.router.commitDispatch(planned.plan.planId);
       assert.equal(dispatched.ok, true);
@@ -288,7 +327,10 @@ describe("bounded retries and backoff", () => {
     assert.deepEqual(delays, [30_000, 60_000, 120_000]);
     const stopped = await h.router.planRun(req());
     assert.equal((stopped as { reason?: string }).reason, "retries_exhausted");
-    assert.equal(Object.values(h.store.read().plans).some((p) => p.provider === "api"), false);
+    assert.equal(
+      Object.values(h.store.read().plans).some((p) => p.provider === "api"),
+      false,
+    );
   });
 
   it("resets the retry count after a success", async () => {
@@ -325,7 +367,10 @@ describe("unknown auth and unknown quota fail closed", () => {
 
   it("does not turn a bare usage_limit signal into paid use", async () => {
     h = makeHarness();
-    await runOnce(h, { outcome: "failed", failure: { providerClass: "usage_limit", message: "?" } });
+    await runOnce(h, {
+      outcome: "failed",
+      failure: { providerClass: "usage_limit", message: "?" },
+    });
     const planned = await h.router.planRun(req());
     assert.equal(planned.status === "authorized" && planned.plan.provider, "subscription");
     assert.equal(h.store.read().subscription.status, "unknown");
@@ -340,7 +385,12 @@ describe("unknown auth and unknown quota fail closed", () => {
     await h.store.transact((s) => {
       s.tasks["task-1"]!.runs[0] = { ...s.tasks["task-1"]!.runs[0]!, billingSource: "unknown" };
     });
-    await h.router.settleRun({ logicalTaskId: "task-1", runId: planned.plan.runId, outcome: "failed", failure: QUOTA_FAILURE });
+    await h.router.settleRun({
+      logicalTaskId: "task-1",
+      runId: planned.plan.runId,
+      outcome: "failed",
+      failure: QUOTA_FAILURE,
+    });
     assert.equal(h.store.read().subscription.status, "unknown");
   });
 
@@ -350,7 +400,10 @@ describe("unknown auth and unknown quota fail closed", () => {
     assert.equal(planned.status, "authorized");
     if (planned.status !== "authorized") return;
     h.facts.set(INSTANCES.subscription.instanceId, API_OK);
-    assert.deepEqual(await h.router.commitDispatch(planned.plan.planId), { ok: false, reason: "identity_unverified" });
+    assert.deepEqual(await h.router.commitDispatch(planned.plan.planId), {
+      ok: false,
+      reason: "identity_unverified",
+    });
     assert.equal(h.store.read().plans[planned.plan.planId]!.status, "revoked");
     assert.equal(h.store.read().tasks["task-1"]!.pendingPlanId, null);
   });
@@ -362,7 +415,11 @@ describe("races and duplicate work", () => {
     const other = h.newRouter();
     const results = await Promise.all([h.router.planRun(req()), other.planRun(req())]);
     assert.equal(results.filter((r) => r.status === "authorized").length, 1);
-    assert.ok(results.some((r) => r.status === "blocked" && ["task_locked", "plan_pending"].includes(r.reason)));
+    assert.ok(
+      results.some(
+        (r) => r.status === "blocked" && ["task_locked", "plan_pending"].includes(r.reason),
+      ),
+    );
   });
 
   it("sends one paid notice and authorises one paid plan under concurrent requests", async () => {
@@ -397,22 +454,34 @@ describe("races and duplicate work", () => {
     const planned = await h.router.planRun(req());
     assert.equal(planned.status, "authorized");
     if (planned.status !== "authorized") return;
-    const results = await Promise.all([h.router.commitDispatch(planned.plan.planId), h.newRouter().commitDispatch(planned.plan.planId)]);
+    const results = await Promise.all([
+      h.router.commitDispatch(planned.plan.planId),
+      h.newRouter().commitDispatch(planned.plan.planId),
+    ]);
     assert.equal(results.filter((r) => r.ok).length, 1);
-    assert.deepEqual(results.find((r) => !r.ok), { ok: false, reason: "already_dispatched" });
+    assert.deepEqual(
+      results.find((r) => !r.ok),
+      { ok: false, reason: "already_dispatched" },
+    );
     assert.equal(h.store.read().tasks["task-1"]!.runSeq, 2);
-    assert.equal((await h.router.planRun({ ...req(), requestId: (planned.plan.requestId) })).status, "duplicate_dispatched");
+    assert.equal(
+      (await h.router.planRun({ ...req(), requestId: planned.plan.requestId })).status,
+      "duplicate_dispatched",
+    );
   });
 
   it("holds a second plan while one is waiting to be dispatched, until it expires", async () => {
     h = makeHarness({ policy: { planTtlMs: 60_000 } });
     const first = await h.router.planRun(req());
     assert.equal(first.status, "authorized");
-    assert.equal((await h.router.planRun(req()) as { reason?: string }).reason, "plan_pending");
+    assert.equal(((await h.router.planRun(req())) as { reason?: string }).reason, "plan_pending");
     h.clock.t += 61_000;
     assert.equal((await h.router.planRun(req())).status, "authorized");
     if (first.status === "authorized") {
-      assert.deepEqual(await h.router.commitDispatch(first.plan.planId), { ok: false, reason: "plan_not_authorized" });
+      assert.deepEqual(await h.router.commitDispatch(first.plan.planId), {
+        ok: false,
+        reason: "plan_not_authorized",
+      });
     }
   });
 
@@ -421,7 +490,7 @@ describe("races and duplicate work", () => {
     await h.store.transact((s) => {
       s.locks["task-1"] = { owner: "dead-process", expiresAt: h.clock.t + 500 };
     });
-    assert.equal((await h.router.planRun(req()) as { reason?: string }).reason, "task_locked");
+    assert.equal(((await h.router.planRun(req())) as { reason?: string }).reason, "task_locked");
     h.clock.t += 600;
     assert.equal((await h.router.planRun(req())).status, "authorized");
   });
@@ -449,12 +518,22 @@ describe("active runs are never switched", () => {
     if (planned.status !== "authorized") return;
     await h.router.commitDispatch(planned.plan.planId);
     await h.store.transact((s) => {
-      s.subscription = { status: "exhausted", exhaustedAt: null, resetsAt: null, cooldownUntil: new Date(h.clock.t + 3_600_000).toISOString(), exhaustionRunId: null, recoveredAt: null };
+      s.subscription = {
+        status: "exhausted",
+        exhaustedAt: null,
+        resetsAt: null,
+        cooldownUntil: new Date(h.clock.t + 3_600_000).toISOString(),
+        exhaustionRunId: null,
+        recoveredAt: null,
+      };
     });
     const during = await h.router.planRun(req());
     assert.equal((during as { reason?: string }).reason, "run_active");
     assert.equal(h.store.read().tasks["task-1"]!.activeRunId, planned.plan.runId);
-    assert.equal(Object.values(h.store.read().plans).some((p) => p.provider === "api"), false);
+    assert.equal(
+      Object.values(h.store.read().plans).some((p) => p.provider === "api"),
+      false,
+    );
     assert.equal(h.channel.deliverCalls, 0);
   });
 
@@ -468,7 +547,10 @@ describe("active runs are never switched", () => {
     const b = await h.router.planRun(req());
     if (b.status !== "authorized") return assert.fail("expected a second plan");
     await h.router.commitDispatch(a.plan.planId);
-    assert.deepEqual(await h.router.commitDispatch(b.plan.planId), { ok: false, reason: "run_active" });
+    assert.deepEqual(await h.router.commitDispatch(b.plan.planId), {
+      ok: false,
+      reason: "run_active",
+    });
   });
 
   it("does not let a settled run on one task change another task's active run", async () => {
@@ -478,14 +560,24 @@ describe("active runs are never switched", () => {
     await h.router.commitDispatch(a.plan.planId);
     await exhaust(h, "task-b");
     assert.equal(h.store.read().tasks["task-a"]!.activeRunId, a.plan.runId);
-    assert.equal((await h.router.planRun(req({ logicalTaskId: "task-a" })) as { reason?: string }).reason, "run_active");
+    assert.equal(
+      ((await h.router.planRun(req({ logicalTaskId: "task-a" }))) as { reason?: string }).reason,
+      "run_active",
+    );
   });
 
   it("ignores a settle report for a run it does not know or that already settled", async () => {
     h = makeHarness();
     const r = await exhaust(h);
-    assert.deepEqual(await h.router.settleRun({ logicalTaskId: "task-1", runId: "nope", outcome: "completed" }), { recorded: false, kind: null });
-    const again = await h.router.settleRun({ logicalTaskId: "task-1", runId: r.planned.status === "authorized" ? r.planned.plan.runId : "", outcome: "completed" });
+    assert.deepEqual(
+      await h.router.settleRun({ logicalTaskId: "task-1", runId: "nope", outcome: "completed" }),
+      { recorded: false, kind: null },
+    );
+    const again = await h.router.settleRun({
+      logicalTaskId: "task-1",
+      runId: r.planned.status === "authorized" ? r.planned.plan.runId : "",
+      outcome: "completed",
+    });
     assert.equal(again.recorded, false);
     assert.equal(h.store.read().subscription.status, "exhausted");
   });
@@ -497,7 +589,10 @@ describe("context transfer", () => {
     await runOnce(h, {
       outcome: "failed",
       failure: QUOTA_FAILURE,
-      checkpoint: { ...CHECKPOINT, summary: `Used key ${SENTINEL} to call the API. ${"x".repeat(20_000)}` },
+      checkpoint: {
+        ...CHECKPOINT,
+        summary: `Used key ${SENTINEL} to call the API. ${"x".repeat(20_000)}`,
+      },
     });
     const planned = await h.router.planRun(req());
     assert.equal(planned.status, "authorized");
@@ -518,10 +613,16 @@ describe("context transfer", () => {
     h = makeHarness();
     await exhaust(h);
     const cross = await h.router.planRun(req());
-    assert.equal(cross.status === "authorized" && cross.plan.handoff?.continuity, "new_thread_with_checkpoint");
+    assert.equal(
+      cross.status === "authorized" && cross.plan.handoff?.continuity,
+      "new_thread_with_checkpoint",
+    );
     h.cleanup();
 
-    const shared = { subscription: { ...INSTANCES.subscription, configDir: INSTANCES.api.configDir }, api: INSTANCES.api };
+    const shared = {
+      subscription: { ...INSTANCES.subscription, configDir: INSTANCES.api.configDir },
+      api: INSTANCES.api,
+    };
     h = makeHarness({ instances: shared });
     await exhaust(h);
     const same = await h.router.planRun(req());
@@ -554,12 +655,18 @@ describe("recovery", () => {
     h = makeHarness();
     await exhaust(h);
     h.clock.t = AFTER_COOLDOWN;
-    for (const result of [{ verified: false, reason: "window_still_high:session" }, "throw" as const]) {
+    for (const result of [
+      { verified: false, reason: "window_still_high:session" },
+      "throw" as const,
+    ]) {
       h.recovery.result = result;
       const planned = await h.router.planRun(req());
       assert.equal((planned as { reason?: string }).reason, "recovery_unverified");
     }
-    assert.equal(Object.values(h.store.read().plans).some((p) => p.provider === "api"), false);
+    assert.equal(
+      Object.values(h.store.read().plans).some((p) => p.provider === "api"),
+      false,
+    );
   });
 
   it("returns to the subscription at the next run once recovery is verified", async () => {
@@ -568,11 +675,17 @@ describe("recovery", () => {
     h.clock.t = AFTER_COOLDOWN;
     h.recovery.result = { verified: true, reason: "all_windows_below_threshold" };
     const next = await runOnce(h, { outcome: "completed" });
-    assert.equal(next.planned.status === "authorized" && next.planned.plan.provider, "subscription");
+    assert.equal(
+      next.planned.status === "authorized" && next.planned.plan.provider,
+      "subscription",
+    );
     assert.equal(next.planned.status === "authorized" && next.planned.plan.reason, "recovered");
     assert.equal(h.store.read().subscription.status, "ok");
     // Returning to the subscription spends nothing; the only notice is the good news.
-    assert.deepEqual([...h.channel.delivered.values()].map((n) => n.kind), ["subscription_recovered"]);
+    assert.deepEqual(
+      [...h.channel.delivered.values()].map((n) => n.kind),
+      ["subscription_recovered"],
+    );
   });
 
   it("can run a free trial on the subscription after the cooldown when allowed", async () => {
@@ -580,7 +693,10 @@ describe("recovery", () => {
     await exhaust(h);
     h.clock.t = AFTER_COOLDOWN;
     const trial = await runOnce(h, { outcome: "completed" });
-    assert.equal(trial.planned.status === "authorized" && trial.planned.plan.reason, "trial_after_cooldown");
+    assert.equal(
+      trial.planned.status === "authorized" && trial.planned.plan.reason,
+      "trial_after_cooldown",
+    );
     assert.equal(h.store.read().subscription.status, "ok");
   });
 
@@ -588,7 +704,10 @@ describe("recovery", () => {
     h = makeHarness();
     await runOnce(h, {
       outcome: "failed",
-      failure: { rateLimit: { status: "rejected", type: "seven_day" }, providerClass: "usage_limit" },
+      failure: {
+        rateLimit: { status: "rejected", type: "seven_day" },
+        providerClass: "usage_limit",
+      },
       checkpoint: CHECKPOINT,
     });
     const sub = h.store.read().subscription;
@@ -619,8 +738,15 @@ describe("audit and leakage", () => {
     try {
       await runOnce(h, {
         outcome: "failed",
-        failure: { ...QUOTA_FAILURE, message: `limit reached; Authorization: Bearer ${SENTINEL}; ANTHROPIC_API_KEY=${SENTINEL}` },
-        checkpoint: { ...CHECKPOINT, summary: `token ${SENTINEL}`, completedSideEffects: [`header Bearer ${SENTINEL}`] },
+        failure: {
+          ...QUOTA_FAILURE,
+          message: `limit reached; Authorization: Bearer ${SENTINEL}; ANTHROPIC_API_KEY=${SENTINEL}`,
+        },
+        checkpoint: {
+          ...CHECKPOINT,
+          summary: `token ${SENTINEL}`,
+          completedSideEffects: [`header Bearer ${SENTINEL}`],
+        },
       });
       h.channel.failDelivery = true;
       const leaky: NotificationChannel = {

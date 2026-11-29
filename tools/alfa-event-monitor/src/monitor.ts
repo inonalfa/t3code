@@ -4,13 +4,7 @@ import { backoffDelay, type BackoffOptions } from "./backoff.ts";
 import { McpFailure, type McpClient } from "./client.ts";
 import type { Logger } from "./log.ts";
 import type { StateStore } from "./store.ts";
-import {
-  applyEvent,
-  applySnapshot,
-  newThread,
-  parseMilestone,
-  withPhase,
-} from "./tracker.ts";
+import { applyEvent, applySnapshot, newThread, parseMilestone, withPhase } from "./tracker.ts";
 import {
   POLLED_TYPES,
   type Milestone,
@@ -128,7 +122,10 @@ export const createMonitor = (deps: MonitorDeps) => {
   /** Queues a notification once per key; the key says what happened, not how it was learned. */
   const enqueue = (
     key: string,
-    notification: Omit<Notification, "id" | "environmentId" | "taskSuccessVerified" | "severity" | "titleUntrusted"> & {
+    notification: Omit<
+      Notification,
+      "id" | "environmentId" | "taskSuccessVerified" | "severity" | "titleUntrusted"
+    > & {
       readonly severity?: Severity;
     },
   ) => {
@@ -152,7 +149,11 @@ export const createMonitor = (deps: MonitorDeps) => {
     }
   };
 
-  const enqueueMonitor = (kind: NotificationKind, summary: string, detail?: Notification["detail"]) =>
+  const enqueueMonitor = (
+    kind: NotificationKind,
+    summary: string,
+    detail?: Notification["detail"],
+  ) =>
     enqueue(`monitor|${kind}|${now().getTime()}`, {
       kind,
       threadId: null,
@@ -326,7 +327,10 @@ export const createMonitor = (deps: MonitorDeps) => {
           ...(cursor === undefined ? {} : { cursor }),
         });
         for (const snapshot of result.threads) {
-          if (snapshot.isSubagentChild || !inScope(snapshot.projectId || projectId, snapshot.threadId)) {
+          if (
+            snapshot.isSubagentChild ||
+            !inScope(snapshot.projectId || projectId, snapshot.threadId)
+          ) {
             continue;
           }
           listed.add(snapshot.threadId);
@@ -343,22 +347,28 @@ export const createMonitor = (deps: MonitorDeps) => {
           };
           const runId = effect.state.lastRun?.runId ?? snapshot.latestRunId;
           if (effect.becameWaiting) {
-            enqueue(`${config.environmentId}|${snapshot.threadId}|${runId ?? "none"}|waiting_for_input`, {
-              ...common,
-              kind: "waiting_for_input",
-              runId,
-              summary: "Waiting for a person. Not failed.",
-            });
+            enqueue(
+              `${config.environmentId}|${snapshot.threadId}|${runId ?? "none"}|waiting_for_input`,
+              {
+                ...common,
+                kind: "waiting_for_input",
+                runId,
+                summary: "Waiting for a person. Not failed.",
+              },
+            );
           }
           if (effect.newSettle !== null) {
             const outcome = effect.state.lastRun!.outcome;
             const kind = settledKind(outcome, effect.recovered, effect.state.pendingTasks);
-            enqueue(`${config.environmentId}|${snapshot.threadId}|${effect.newSettle.runId}|${kind}`, {
-              ...common,
-              kind,
-              runId: effect.newSettle.runId,
-              summary: settleSummary(kind, effect.state.pendingTasks),
-            });
+            enqueue(
+              `${config.environmentId}|${snapshot.threadId}|${effect.newSettle.runId}|${kind}`,
+              {
+                ...common,
+                kind,
+                runId: effect.newSettle.runId,
+                summary: settleSummary(kind, effect.state.pendingTasks),
+              },
+            );
           }
           if (effect.pendingCleared) {
             enqueue(`${config.environmentId}|${snapshot.threadId}|${runId}|turn_completed`, {
@@ -417,8 +427,15 @@ export const createMonitor = (deps: MonitorDeps) => {
     health = { status: "ok", consecutiveFailures: 0, haltedReason: null };
   };
 
-  const halt = async (kind: "monitor_auth_required" | "monitor_protocol_error", failure: McpFailure) => {
-    health = { status: "halted", consecutiveFailures: health.consecutiveFailures, haltedReason: failure.code };
+  const halt = async (
+    kind: "monitor_auth_required" | "monitor_protocol_error",
+    failure: McpFailure,
+  ) => {
+    health = {
+      status: "halted",
+      consecutiveFailures: health.consecutiveFailures,
+      haltedReason: failure.code,
+    };
     enqueueMonitor(
       kind,
       kind === "monitor_auth_required"

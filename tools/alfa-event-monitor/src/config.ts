@@ -24,7 +24,8 @@ const int = (env: Env, name: string, fallback: number, min: number): number => {
   const raw = env[name];
   if (raw === undefined || raw === "") return fallback;
   const value = Number(raw);
-  if (!Number.isInteger(value) || value < min) throw new Error(`${name} must be an integer >= ${min}`);
+  if (!Number.isInteger(value) || value < min)
+    throw new Error(`${name} must be an integer >= ${min}`);
   return value;
 };
 
@@ -38,7 +39,8 @@ export const assertSafeMcpUrl = (value: string): URL => {
   } catch {
     throw new Error("T3_MONITOR_MCP_URL is not a URL");
   }
-  if (url.username !== "" || url.password !== "") throw new Error("The MCP URL must not embed credentials");
+  if (url.username !== "" || url.password !== "")
+    throw new Error("The MCP URL must not embed credentials");
   if (url.protocol !== "https:" && !(url.protocol === "http:" && LOCAL_HOSTS.has(url.hostname))) {
     throw new Error("The MCP URL must be https, or http on localhost");
   }
@@ -48,7 +50,8 @@ export const assertSafeMcpUrl = (value: string): URL => {
 
 export const readToken = (env: Env): string => {
   const file = env.T3_MONITOR_TOKEN_FILE;
-  const token = file !== undefined && file !== "" ? fs.readFileSync(file, "utf8") : env.T3_MONITOR_TOKEN;
+  const token =
+    file !== undefined && file !== "" ? fs.readFileSync(file, "utf8") : env.T3_MONITOR_TOKEN;
   const trimmed = token?.trim() ?? "";
   if (trimmed === "") throw new Error("Set T3_MONITOR_TOKEN_FILE (preferred) or T3_MONITOR_TOKEN");
   return trimmed;
@@ -61,8 +64,12 @@ export const parseConfig = (env: Env, cwd: string): CliConfig => {
     throw new Error("Set T3_MONITOR_PROJECT_IDS to the projects to monitor; there is no default");
   }
   const environmentId = env.T3_MONITOR_ENVIRONMENT_ID?.trim() ?? "";
-  if (environmentId === "") throw new Error("Set T3_MONITOR_ENVIRONMENT_ID to a label for this server");
-  const stateFile = path.resolve(cwd, env.T3_MONITOR_STATE_FILE ?? ".alfa-event-monitor/state.json");
+  if (environmentId === "")
+    throw new Error("Set T3_MONITOR_ENVIRONMENT_ID to a label for this server");
+  const stateFile = path.resolve(
+    cwd,
+    env.T3_MONITOR_STATE_FILE ?? ".alfa-event-monitor/state.json",
+  );
   const notifyRaw = env.T3_MONITOR_NOTIFY_FILE;
   return {
     mcpUrl: url.toString(),

@@ -43,7 +43,14 @@ function readLines(file: string): Array<Line> {
           receiptId?: string;
           deliveredAt?: string;
         };
-        return [{ id: parsed.notification?.id, digest: parsed.digest, receiptId: parsed.receiptId, deliveredAt: parsed.deliveredAt }];
+        return [
+          {
+            id: parsed.notification?.id,
+            digest: parsed.digest,
+            receiptId: parsed.receiptId,
+            deliveredAt: parsed.deliveredAt,
+          },
+        ];
       } catch {
         return [];
       }
@@ -66,7 +73,11 @@ export function makeFileChannel(file: string, now: () => number = Date.now): Not
       const safe = redactDeep(notification);
       const existing = readLines(file).find((line) => line.id === safe.id);
       if (existing?.receiptId && existing.deliveredAt) {
-        return { channel: "jsonl-file", receiptId: existing.receiptId, deliveredAt: existing.deliveredAt };
+        return {
+          channel: "jsonl-file",
+          receiptId: existing.receiptId,
+          deliveredAt: existing.deliveredAt,
+        };
       }
       const receipt: DeliveryReceipt = {
         channel: "jsonl-file",
@@ -89,7 +100,10 @@ export function makeFileChannel(file: string, now: () => number = Date.now): Not
     verify: async (notification, receipt) => {
       const safe = redactDeep(notification);
       return readLines(file).some(
-        (line) => line.id === safe.id && line.digest === digest(safe) && line.receiptId === receipt.receiptId,
+        (line) =>
+          line.id === safe.id &&
+          line.digest === digest(safe) &&
+          line.receiptId === receipt.receiptId,
       );
     },
   };
@@ -111,9 +125,14 @@ export function makeMemoryChannel(options: { readonly assurance?: DeliveryAssura
       channel.deliverCalls++;
       if (channel.failDelivery) throw new Error("channel unavailable");
       if (!channel.dropSilently) delivered.set(notification.id, notification);
-      return { channel: "memory", receiptId: `rc_${notification.id}`, deliveredAt: new Date(0).toISOString() };
+      return {
+        channel: "memory",
+        receiptId: `rc_${notification.id}`,
+        deliveredAt: new Date(0).toISOString(),
+      };
     },
-    verify: async (notification: BillingNotification, _receipt?: DeliveryReceipt) => delivered.has(notification.id),
+    verify: async (notification: BillingNotification, _receipt?: DeliveryReceipt) =>
+      delivered.has(notification.id),
   };
   return channel;
 }

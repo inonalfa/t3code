@@ -47,8 +47,16 @@ export const API_OK: AuthFacts = {
 };
 
 export const INSTANCES = {
-  subscription: { instanceId: "claude-subscription", role: "subscription", configDir: path.resolve(os.tmpdir(), "t3-test-sub") },
-  api: { instanceId: "claudeAgent", role: "api", configDir: path.resolve(os.tmpdir(), "t3-test-api") },
+  subscription: {
+    instanceId: "claude-subscription",
+    role: "subscription",
+    configDir: path.resolve(os.tmpdir(), "t3-test-sub"),
+  },
+  api: {
+    instanceId: "claudeAgent",
+    role: "api",
+    configDir: path.resolve(os.tmpdir(), "t3-test-api"),
+  },
 } as const satisfies Record<string, InstanceConfig>;
 
 export interface Harness {
@@ -142,7 +150,13 @@ export function makeHarness(
 }
 
 let counter = 0;
-export const req = (overrides: Partial<{ requestId: string; logicalTaskId: string; estimatedCostUsd: number | null }> = {}) => ({
+export const req = (
+  overrides: Partial<{
+    requestId: string;
+    logicalTaskId: string;
+    estimatedCostUsd: number | null;
+  }> = {},
+) => ({
   requestId: `req-${++counter}`,
   logicalTaskId: "task-1",
   projectId: "project-1",
@@ -154,7 +168,11 @@ export const req = (overrides: Partial<{ requestId: string; logicalTaskId: strin
 export const QUOTA_FAILURE = {
   providerClass: "usage_limit" as const,
   message: "limit reached",
-  rateLimit: { status: "rejected" as const, type: "five_hour", resetsAt: "2026-12-01T15:00:00.000Z" },
+  rateLimit: {
+    status: "rejected" as const,
+    type: "five_hour",
+    resetsAt: "2026-12-01T15:00:00.000Z",
+  },
 };
 
 export const CHECKPOINT = {
@@ -167,7 +185,11 @@ export const CHECKPOINT = {
 /** Plans, dispatches and settles one run on whichever provider the router picks. */
 export async function runOnce(
   h: Harness,
-  settle: { outcome: "completed" | "failed"; failure?: FailureEvidence; checkpoint?: typeof CHECKPOINT },
+  settle: {
+    outcome: "completed" | "failed";
+    failure?: FailureEvidence;
+    checkpoint?: typeof CHECKPOINT;
+  },
   task = "task-1",
 ) {
   const planned = await h.router.planRun(req({ logicalTaskId: task }));
@@ -189,7 +211,8 @@ export function allFilesText(dir: string): string {
   const walk = (d: string) => {
     for (const name of fs.readdirSync(d)) {
       const full = path.join(d, name);
-      fs.statSync(full).isDirectory() ? walk(full) : out.push(fs.readFileSync(full, "utf8"));
+      if (fs.statSync(full).isDirectory()) walk(full);
+      else out.push(fs.readFileSync(full, "utf8"));
     }
   };
   walk(dir);

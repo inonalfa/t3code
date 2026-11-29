@@ -97,7 +97,8 @@ const normalize = (value: unknown): PersistedState | null => {
     deadLetters,
     attempts: attempts as PersistedState["attempts"],
     stateReset: value.stateReset === true,
-    droppedNotifications: typeof value.droppedNotifications === "number" ? value.droppedNotifications : 0,
+    droppedNotifications:
+      typeof value.droppedNotifications === "number" ? value.droppedNotifications : 0,
     lastReconcileAt: isString(value.lastReconcileAt) ? value.lastReconcileAt : null,
     health: health as unknown as PersistedState["health"],
   };
@@ -105,8 +106,7 @@ const normalize = (value: unknown): PersistedState | null => {
 
 /** Notifications a person was never told about survive an otherwise unusable file. */
 const salvage = (value: unknown): Salvage => ({
-  outbox:
-    isRecord(value) && Array.isArray(value.outbox) ? value.outbox.filter(isNotification) : [],
+  outbox: isRecord(value) && Array.isArray(value.outbox) ? value.outbox.filter(isNotification) : [],
 });
 
 /**
@@ -161,7 +161,7 @@ const takeInstanceLock = (file: string): (() => void) => {
         holder = 0;
       }
       if (holder > 0 && alive(holder)) {
-        throw new Error("Another monitor is already running on this state file");
+        throw new Error("Another monitor is already running on this state file", { cause: error });
       }
       // A holder that is gone left it behind; renaming is atomic, so one process takes it over.
       const aside = `${lock}.stale-${process.pid}-${Date.now()}`;

@@ -4,12 +4,12 @@
   "private": true,
   "description": "Read-only T3 Code MCP event monitor for ALFA AI Control Tower. Not part of the pnpm workspace; no dependencies.",
   "type": "module",
-  "engines": {
-    "node": ">=24"
-  },
   "scripts": {
     "start": "node src/cli.ts",
     "once": "node src/cli.ts --once",
     "test": "node --test test/*.node-test.ts"
+  },
+  "engines": {
+    "node": ">=24"
   }
 }

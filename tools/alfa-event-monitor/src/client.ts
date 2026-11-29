@@ -25,7 +25,10 @@ export class McpFailure extends Error {
 
 export interface McpClient {
   /** Only the read-only tools; anything else is refused before a request is made. */
-  readonly callTool: (tool: string, args: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  readonly callTool: (
+    tool: string,
+    args: Record<string, unknown>,
+  ) => Promise<Record<string, unknown>>;
   readonly pollEvents: (input: {
     readonly name: PolledType;
     readonly cursor: string | null;
@@ -53,14 +56,16 @@ export interface McpClientOptions {
 type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json =>
   typeof value === "object" && value !== null && !Array.isArray(value);
-const str = (value: unknown, fallback = ""): string => (typeof value === "string" ? value : fallback);
+const str = (value: unknown, fallback = ""): string =>
+  typeof value === "string" ? value : fallback;
 
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
 
 /** Reads a body up to a bound, so a hostile or broken server cannot make the monitor buffer it all. */
 const readCapped = async (response: Response): Promise<string> => {
   const declared = Number(response.headers.get("content-length") ?? "0");
-  if (declared > MAX_BODY_BYTES) throw new McpFailure("transient", "too_large", "response too large");
+  if (declared > MAX_BODY_BYTES)
+    throw new McpFailure("transient", "too_large", "response too large");
   if (response.body === null) return "";
   const reader = response.body.getReader();
   const chunks: Array<Uint8Array> = [];

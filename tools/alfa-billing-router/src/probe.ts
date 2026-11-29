@@ -13,7 +13,10 @@ export function buildInstanceEnv(
   instance: InstanceConfig & { readonly env?: Readonly<Record<string, string>> },
 ): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = { ...host };
-  const overrides: Record<string, string> = { ...instance.env, CLAUDE_CONFIG_DIR: instance.configDir };
+  const overrides: Record<string, string> = {
+    ...instance.env,
+    CLAUDE_CONFIG_DIR: instance.configDir,
+  };
   for (const [name, value] of Object.entries(overrides)) {
     for (const existing of Object.keys(env)) {
       if (existing.toUpperCase() === name.toUpperCase()) delete env[existing];
@@ -44,7 +47,12 @@ export function makeCliAuthProbe(options: {
       execFile(
         file!,
         [...baseArgs, "auth", "status"],
-        { env: env as NodeJS.ProcessEnv, timeout: options.timeoutMs ?? 30_000, windowsHide: true, maxBuffer: 1 << 20 },
+        {
+          env: env as NodeJS.ProcessEnv,
+          timeout: options.timeoutMs ?? 30_000,
+          windowsHide: true,
+          maxBuffer: 1 << 20,
+        },
         // A signed-out instance exits non-zero but still prints the JSON.
         (_error, stdout) => {
           const parsed = parseCliAuthStatus(String(stdout ?? ""), describeEnv(env));

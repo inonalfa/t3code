@@ -21,9 +21,12 @@ const API_CAP_TEXT =
   /credit balance is too low|spend(ing)? limit|workspace .*limit|organization .*(limit|quota)|monthly .*limit|billing/i;
 const AUTH_TEXT =
   /invalid (x-api-key|api key|credentials)|not logged in|please run \/login|oauth token (has )?(expired|been revoked)|authentication[_ ]?(error|failed)/i;
-const NETWORK_CODES = /^(ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|EPIPE|ENETUNREACH)$/i;
-const NETWORK_TEXT = /socket hang up|network error|fetch failed|getaddrinfo|connection (reset|refused|closed)/i;
-const SERVER_TEXT = /overloaded|internal server error|bad gateway|service unavailable|gateway timeout/i;
+const NETWORK_CODES =
+  /^(ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|EPIPE|ENETUNREACH)$/i;
+const NETWORK_TEXT =
+  /socket hang up|network error|fetch failed|getaddrinfo|connection (reset|refused|closed)/i;
+const SERVER_TEXT =
+  /overloaded|internal server error|bad gateway|service unavailable|gateway timeout/i;
 
 function parseResetsAt(value: string | number | undefined): string | null {
   if (value === undefined) return null;
@@ -62,7 +65,11 @@ export function classifyFailure(input: {
     return make("api_cap_exhausted", "provider-side cap or credit limit on the API key");
   }
 
-  if (e.httpStatus === 403 || e.providerClass === "permission_error" || /permission|forbidden/i.test(e.code ?? "")) {
+  if (
+    e.httpStatus === 403 ||
+    e.providerClass === "permission_error" ||
+    /permission|forbidden/i.test(e.code ?? "")
+  ) {
     return make("permission", "permission denied");
   }
 
@@ -86,13 +93,20 @@ export function classifyFailure(input: {
   const wording = e.providerClass === "usage_limit" && SUBSCRIPTION_LIMIT_TEXT.test(text);
   if (structuredWindow || wording || e.providerClass === "usage_limit" || rejected) {
     if (billingSource !== "subscription") {
-      return make("unknown", "quota-like failure on a run without a verified subscription identity");
+      return make(
+        "unknown",
+        "quota-like failure on a run without a verified subscription identity",
+      );
     }
     if (structuredWindow && e.rateLimit?.overageAllowed !== true) {
-      return make("subscription_quota_exhausted", `subscription window ${e.rateLimit?.type} rejected`, {
-        confirmed: true,
-        resetsAt: parseResetsAt(e.rateLimit?.resetsAt),
-      });
+      return make(
+        "subscription_quota_exhausted",
+        `subscription window ${e.rateLimit?.type} rejected`,
+        {
+          confirmed: true,
+          resetsAt: parseResetsAt(e.rateLimit?.resetsAt),
+        },
+      );
     }
     return make(
       "rate_limited_ambiguous",
@@ -109,10 +123,7 @@ export function classifyFailure(input: {
     });
   }
 
-  if (
-    [400, 413, 422].includes(e.httpStatus ?? 0) ||
-    e.providerClass === "validation_error"
-  ) {
+  if ([400, 413, 422].includes(e.httpStatus ?? 0) || e.providerClass === "validation_error") {
     return make("validation", "request rejected as invalid");
   }
 

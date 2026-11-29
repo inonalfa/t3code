@@ -5,7 +5,7 @@ import { classifyFailure, TRANSIENT_KINDS } from "./classify.ts";
 import { verifyIdentity } from "./identity.ts";
 import { notificationId } from "./notify.ts";
 import { decide, type BlockReason, type Decision } from "./policy.ts";
-import { redactText } from "./redact.ts";
+import { redactDeep, redactText } from "./redact.ts";
 import type { Clock, FileStore } from "./store.ts";
 import type {
   AuthFacts,
@@ -68,7 +68,11 @@ export type PlanResult =
     }
   | { readonly status: "duplicate_dispatched"; readonly plan: Plan }
   | { readonly status: "shadow"; readonly wouldDo: Decision }
-  | { readonly status: "blocked"; readonly reason: BlockReason | RouterBlock; readonly detail?: string };
+  | {
+      readonly status: "blocked";
+      readonly reason: BlockReason | RouterBlock;
+      readonly detail?: string;
+    };
 
 export type RouterBlock =
   | "task_locked"
@@ -323,7 +327,11 @@ export class BillingRouter {
 
   async planRun(req: PlanRequest): Promise<PlanResult> {
     const { store, policy } = this.d;
-    if (![req.requestId, req.logicalTaskId, req.projectId, req.threadId, req.model].every((v) => typeof v === "string" && v.trim() !== "")) {
+    if (
+      ![req.requestId, req.logicalTaskId, req.projectId, req.threadId, req.model].every(
+        (v) => typeof v === "string" && v.trim() !== "",
+      )
+    ) {
       return { status: "blocked", reason: "invalid_request" };
     }
     const owner = this.d.newId?.() ?? crypto.randomUUID();
@@ -412,14 +420,22 @@ export class BillingRouter {
 
     if (decision.action === "shadow") {
       await store.transact((_s, audit) =>
-        audit("shadow_decision", { logicalTaskId: req.logicalTaskId, requestId: req.requestId, wouldDo: decision.wouldDo }),
+        audit("shadow_decision", {
+          logicalTaskId: req.logicalTaskId,
+          requestId: req.requestId,
+          wouldDo: decision.wouldDo,
+        }),
       );
       return { status: "shadow", wouldDo: decision.wouldDo };
     }
 
     if (decision.action === "block") {
       await store.transact((_s, audit) =>
-        audit("plan_blocked", { logicalTaskId: req.logicalTaskId, requestId: req.requestId, reason: decision.reason }),
+        audit("plan_blocked", {
+          logicalTaskId: req.logicalTaskId,
+          requestId: req.requestId,
+          reason: decision.reason,
+        }),
       );
       if (decision.reason !== "not_activated" && decision.reason !== "run_active") {
         await this.tell(
@@ -429,11 +445,20 @@ export class BillingRouter {
             req,
             runId: null,
             summary: `Run for task ${req.logicalTaskId} was held, nothing was spent: ${decision.reason}.`,
-            detail: { reason: decision.reason, toProvider: "none", costBasis: "none", estimatedCostUsd: 0 },
+            detail: {
+              reason: decision.reason,
+              toProvider: "none",
+              costBasis: "none",
+              estimatedCostUsd: 0,
+            },
           }),
         );
       }
-      return { status: "blocked", reason: decision.reason, ...(decision.detail ? { detail: decision.detail } : {}) };
+      return {
+        status: "blocked",
+        reason: decision.reason,
+        ...(decision.detail ? { detail: decision.detail } : {}),
+      };
     }
 
     const provider = decision.provider;
@@ -456,7 +481,11 @@ export class BillingRouter {
     if (provider === "api") {
       const hold = async (reason: "consent_missing" | "notification_unverifiable") => {
         await store.transact((_s, audit) =>
-          audit("plan_blocked", { logicalTaskId: req.logicalTaskId, requestId: req.requestId, reason }),
+          audit("plan_blocked", {
+            logicalTaskId: req.logicalTaskId,
+            requestId: req.requestId,
+            reason,
+          }),
         );
         await this.tell(
           this.buildNotification({
@@ -471,7 +500,10 @@ export class BillingRouter {
         return { status: "blocked", reason } as const;
       };
       if (!this.consentCovers(req.projectId)) return hold("consent_missing");
-      if (policy.requireHumanReceiptForPaid && (this.d.channel.assurance ?? "durable_record") !== "human_receipt") {
+      if (
+        policy.requireHumanReceiptForPaid &&
+        (this.d.channel.assurance ?? "durable_record") !== "human_receipt"
+      ) {
         return hold("notification_unverifiable");
       }
       const kind: NotificationKind = decision.isSwitch
@@ -505,7 +537,11 @@ export class BillingRouter {
       const delivered = await this.deliver(notification);
       if (!delivered) {
         await store.transact((_s, audit) =>
-          audit("paid_run_blocked_notification", { logicalTaskId: req.logicalTaskId, requestId: req.requestId, eventId: notification!.id }),
+          audit("paid_run_blocked_notification", {
+            logicalTaskId: req.logicalTaskId,
+            requestId: req.requestId,
+            eventId: notification!.id,
+          }),
         );
         return { status: "blocked", reason: "notification_failed", detail: notification.id };
       }
@@ -535,8 +571,15 @@ export class BillingRouter {
     // caller still holds the task lock and the task has not moved on, so a stale plan never exists.
     const written = await store.transact((s, audit) => {
       const t = ensureTask(s, req.logicalTaskId);
-      if (s.locks[req.logicalTaskId]?.owner !== owner || t.runSeq !== task.runSeq || t.activeRunId !== null) {
-        audit("plan_discarded_stale", { logicalTaskId: req.logicalTaskId, requestId: req.requestId });
+      if (
+        s.locks[req.logicalTaskId]?.owner !== owner ||
+        t.runSeq !== task.runSeq ||
+        t.activeRunId !== null
+      ) {
+        audit("plan_discarded_stale", {
+          logicalTaskId: req.logicalTaskId,
+          requestId: req.requestId,
+        });
         return false;
       }
       s.plans[plan.planId] = plan;
@@ -554,7 +597,12 @@ export class BillingRouter {
       return true;
     });
     if (!written) return { status: "blocked", reason: "lock_lost" };
-    return { status: "authorized", plan, duplicate: false, notificationVerified: notification ? true : null };
+    return {
+      status: "authorized",
+      plan,
+      duplicate: false,
+      notificationVerified: notification ? true : null,
+    };
   }
 
   /** Marks the plan as started. Exactly one caller gets `ok: true` for a plan. */
@@ -584,13 +632,15 @@ export class BillingRouter {
     return store.transact((s, audit) => {
       const plan = s.plans[planId]!;
       if (plan.status === "dispatched") return { ok: false, reason: "already_dispatched" } as const;
-      if (plan.status !== "authorized") return { ok: false, reason: "plan_not_authorized" } as const;
+      if (plan.status !== "authorized")
+        return { ok: false, reason: "plan_not_authorized" } as const;
       const now = this.now();
       if (Date.parse(plan.expiresAt) <= now) {
         plan.status = "expired";
         return { ok: false, reason: "plan_not_authorized" } as const;
       }
-      if (plan.notBefore !== null && Date.parse(plan.notBefore) > now) return { ok: false, reason: "too_early" } as const;
+      if (plan.notBefore !== null && Date.parse(plan.notBefore) > now)
+        return { ok: false, reason: "too_early" } as const;
       const task = ensureTask(s, plan.logicalTaskId);
       if (task.activeRunId !== null) return { ok: false, reason: "run_active" } as const;
       if (task.runSeq !== plan.basedOnRunSeq) {
@@ -632,6 +682,7 @@ export class BillingRouter {
         outcome: null,
         classification: null,
         checkpoint: null,
+        evidence: null,
         launch: {
           state: "intent",
           idempotencyKey: plan.planId,
@@ -659,7 +710,8 @@ export class BillingRouter {
     const result = await this.d.store.transact((s, audit) => {
       const task = s.tasks[input.logicalTaskId];
       const run = task?.runs.find((r) => r.runId === input.runId);
-      if (!task || !run || run.settledAt !== null) return { recorded: false, kind: run?.classification?.kind ?? null };
+      if (!task || !run || run.settledAt !== null)
+        return { recorded: false, kind: run?.classification?.kind ?? null };
       const now = this.now();
       run.settledAt = this.iso(now);
       run.outcome = input.outcome;
@@ -681,10 +733,11 @@ export class BillingRouter {
         return { recorded: true, kind: null };
       }
 
+      const evidence = input.failure ?? run.evidence ?? {};
       const classification = classifyFailure({
         evidence: {
-          ...input.failure,
-          ...(input.failure?.message ? { message: redactText(input.failure.message) } : {}),
+          ...evidence,
+          ...(evidence.message ? { message: redactText(evidence.message) } : {}),
         },
         billingSource: run.billingSource,
       });
@@ -711,7 +764,12 @@ export class BillingRouter {
           recoveredAt: null,
         };
       }
-      audit("run_settled", { runId: run.runId, outcome: "failed", kind: classification.kind, confirmed: classification.confirmed });
+      audit("run_settled", {
+        runId: run.runId,
+        outcome: "failed",
+        kind: classification.kind,
+        confirmed: classification.confirmed,
+      });
       return { recorded: true, kind: classification.kind };
     });
     // Told after the fact and never gating: the return to the subscription is good news, not a spend.
@@ -730,24 +788,35 @@ export class BillingRouter {
           },
           runId: input.runId,
           summary: "The subscription accepted a run again; later runs use it, not the API key.",
-          detail: { reason: "verified_recovery", toProvider: "subscription", costBasis: "subscription" },
+          detail: {
+            reason: "verified_recovery",
+            toProvider: "subscription",
+            costBasis: "subscription",
+          },
         }),
       );
     }
     return result;
   }
 
-  private runIn(s: State, runId: string): { task: TaskState; run: RunRecord } | undefined {
-    for (const task of Object.values(s.tasks)) {
+  private runIn(
+    s: State,
+    runId: string,
+  ): { taskId: string; task: TaskState; run: RunRecord } | undefined {
+    for (const [taskId, task] of Object.entries(s.tasks)) {
       const run = task.runs.find((r) => r.runId === runId);
-      if (run) return { task, run };
+      if (run) return { taskId, task, run };
     }
     return undefined;
   }
 
   /** Records that the executor started the run, and which thread it is. Once only. */
   async confirmLaunch(runId: string, input: { readonly threadId: string }): Promise<LaunchResult> {
-    if (typeof input.threadId !== "string" || input.threadId.trim() === "" || input.threadId.length > 200) {
+    if (
+      typeof input.threadId !== "string" ||
+      input.threadId.trim() === "" ||
+      input.threadId.length > 200
+    ) {
       return { ok: false, reason: "not_unresolved" };
     }
     return this.d.store.transact((s, audit) => {
@@ -804,10 +873,17 @@ export class BillingRouter {
       run.settledAt = this.iso();
       run.outcome = "cancelled";
       if (task.activeRunId === runId) task.activeRunId = null;
-      if (s.plans[run.planId]?.reason === "subscription_quota_exhausted" && task.fallbackSwitches > 0) {
+      if (
+        s.plans[run.planId]?.reason === "subscription_quota_exhausted" &&
+        task.fallbackSwitches > 0
+      ) {
         task.fallbackSwitches--;
       }
-      audit("launch_abandoned", { runId, operator: operator === "" ? null : operator, reason: launch.note });
+      audit("launch_abandoned", {
+        runId,
+        operator: operator === "" ? null : operator,
+        reason: launch.note,
+      });
       return { ok: true } as const;
     });
   }
@@ -832,13 +908,104 @@ export class BillingRouter {
     return out;
   }
 
+  /** The router's record of one run, for callers that must check it before acting on a claim about it. */
+  async findRun(runId: string): Promise<
+    | {
+        readonly logicalTaskId: string;
+        readonly provider: ProviderRole;
+        readonly billingSource: BillingSource;
+        readonly settled: boolean;
+        readonly launchState: string;
+        readonly intentAt: string;
+        readonly threadId: string | null;
+        readonly hasEvidence: boolean;
+        /** What the plan that started this run was asked for. */
+        readonly projectId: string;
+        readonly model: string;
+        readonly sourceThreadId: string;
+      }
+    | undefined
+  > {
+    const found = this.runIn(this.d.store.read(), runId);
+    if (!found) return undefined;
+    const { run } = found;
+    const plan = this.d.store.read().plans[run.planId];
+    return {
+      projectId: plan?.projectId ?? "",
+      model: plan?.model ?? "",
+      sourceThreadId: plan?.threadId ?? "",
+      logicalTaskId: found.taskId,
+      provider: run.provider,
+      billingSource: run.billingSource,
+      settled: run.settledAt !== null,
+      launchState: run.launch.state,
+      intentAt: run.launch.intentAt,
+      threadId: run.launch.threadId,
+      hasEvidence: run.evidence !== null,
+    };
+  }
+
+  /**
+   * Keeps structured provider evidence for a run that is still active. Only a subscription run can
+   * carry quota evidence, the first record wins, and nothing recorded later can change a settled run.
+   */
+  async recordRunEvidence(
+    runId: string,
+    evidence: FailureEvidence,
+  ): Promise<
+    | { readonly ok: true }
+    | {
+        readonly ok: false;
+        readonly reason:
+          | "unknown_run"
+          | "run_settled"
+          | "not_subscription_run"
+          | "already_recorded";
+      }
+  > {
+    return this.d.store.transact((s, audit) => {
+      const found = this.runIn(s, runId);
+      if (!found) return { ok: false, reason: "unknown_run" } as const;
+      const { run } = found;
+      if (run.settledAt !== null) return { ok: false, reason: "run_settled" } as const;
+      if (run.provider !== "subscription")
+        return { ok: false, reason: "not_subscription_run" } as const;
+      if (run.evidence !== null) return { ok: false, reason: "already_recorded" } as const;
+      run.evidence = redactDeep(evidence);
+      audit("run_evidence_recorded", { runId, rateLimit: run.evidence.rateLimit ?? null });
+      return { ok: true } as const;
+    });
+  }
+
+  get mode(): PolicyConfig["mode"] {
+    return this.d.policy.mode;
+  }
+
+  /** What a delivered paid notice proves, so a caller can say whether paid use is even possible. */
+  get channelAssurance(): NonNullable<NotificationChannel["assurance"]> {
+    return this.d.channel.assurance ?? "durable_record";
+  }
+
+  /** Whether the owner's standing consent covers paid use for a project right now. */
+  hasPaidConsent(projectId: string): boolean {
+    return this.consentCovers(projectId);
+  }
+
   /** The run a confirmed thread belongs to, if any. */
   async findRunByThread(
     threadId: string,
-  ): Promise<{ logicalTaskId: string; runId: string; provider: ProviderRole; settled: boolean } | undefined> {
+  ): Promise<
+    { logicalTaskId: string; runId: string; provider: ProviderRole; settled: boolean } | undefined
+  > {
     for (const [logicalTaskId, task] of Object.entries(this.d.store.read().tasks)) {
       const run = task.runs.find((r) => r.launch.threadId === threadId);
-      if (run) return { logicalTaskId, runId: run.runId, provider: run.provider, settled: run.settledAt !== null };
+      if (run)
+        return {
+          logicalTaskId,
+          runId: run.runId,
+          provider: run.provider,
+          settled: run.settledAt !== null,
+        };
     }
     return undefined;
   }

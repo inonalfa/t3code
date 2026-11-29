@@ -1,13 +1,19 @@
 import type { Milestone, Phase, RunOutcome, ThreadSnapshot, ThreadState } from "./types.ts";
 
 const MAX_RESOLVED = 50;
-const SETTLED_STATUSES = new Set(["completed", "failed", "interrupted", "cancelled", "rolled_back"]);
+const SETTLED_STATUSES = new Set([
+  "completed",
+  "failed",
+  "interrupted",
+  "cancelled",
+  "rolled_back",
+]);
 const RUNNING_STATUSES = new Set(["preparing", "queued", "starting", "running"]);
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
 // An id is short, printable and one line: it is stored, hashed and shown, so it is bounded here.
-const ID = /^[^\u0000-\u001f\u007f-\u009f]{1,200}$/u;
+const ID = /^[^\p{Cc}]{1,200}$/u;
 const text = (value: unknown): string | undefined =>
   typeof value === "string" && ID.test(value) ? value : undefined;
 
@@ -27,7 +33,13 @@ export const parseMilestone = (data: unknown): Milestone | null => {
   ) {
     return null;
   }
-  const base = { id, occurredAt, projectId, threadId, isSubagentChild: data.isSubagentChild === true };
+  const base = {
+    id,
+    occurredAt,
+    projectId,
+    threadId,
+    isSubagentChild: data.isSubagentChild === true,
+  };
   const kind = data.kind === "approval" ? "approval" : "user_input";
   switch (data.type) {
     case "thread.run_settled": {
@@ -46,7 +58,9 @@ export const parseMilestone = (data: unknown): Milestone | null => {
     }
     case "thread.needs_input": {
       const requestId = text(data.requestId);
-      return requestId === undefined ? null : { ...base, type: "thread.needs_input", requestId, kind };
+      return requestId === undefined
+        ? null
+        : { ...base, type: "thread.needs_input", requestId, kind };
     }
     case "thread.input_resolved": {
       const requestId = text(data.requestId);
@@ -185,7 +199,10 @@ export interface SnapshotEffect {
  * Applies what a read of the thread says. Reads are the truth: they close requests and runs
  * whose events never arrived.
  */
-export const applySnapshot = (previous: ThreadState | undefined, snapshot: ThreadSnapshot): SnapshotEffect => {
+export const applySnapshot = (
+  previous: ThreadState | undefined,
+  snapshot: ThreadSnapshot,
+): SnapshotEffect => {
   const prev = previous ?? newThread(snapshot.threadId, snapshot.projectId);
   const waiting = snapshot.status === "waiting";
   const settled = SETTLED_STATUSES.has(snapshot.status);

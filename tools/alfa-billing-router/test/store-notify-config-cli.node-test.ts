@@ -26,7 +26,10 @@ afterEach(() => {
   for (const dir of tmpDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-const notification = (id: string, extra: Partial<BillingNotification> = {}): BillingNotification => ({
+const notification = (
+  id: string,
+  extra: Partial<BillingNotification> = {},
+): BillingNotification => ({
   id,
   kind: "paid_fallback_started",
   severity: "alert",
@@ -51,7 +54,9 @@ describe("store", () => {
       () =>
         new Promise<void>((resolve, reject) => {
           const child = spawn(process.execPath, [worker, dir, "15"], { stdio: "pipe" });
-          child.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`worker exit ${code}`))));
+          child.on("exit", (code) =>
+            code === 0 ? resolve() : reject(new Error(`worker exit ${code}`)),
+          );
         }),
     );
     return Promise.all(children).then(() => {
@@ -83,10 +88,12 @@ describe("store", () => {
     const dir = tmp();
     const store = new FileStore(dir);
     await store.transact((s) => void (s.requests.a = "1"));
-    await assert.rejects(store.transact((s) => {
-      s.requests.a = "2";
-      throw new Error("boom");
-    }));
+    await assert.rejects(
+      store.transact((s) => {
+        s.requests.a = "2";
+        throw new Error("boom");
+      }),
+    );
     assert.equal(store.read().requests.a, "1");
     assert.equal(fs.existsSync(path.join(dir, "state.lock")), false);
   });
@@ -119,7 +126,10 @@ describe("file notification channel", () => {
     const n = notification("bn_1");
     const receipt = await channel.deliver(n);
     assert.equal(await channel.verify({ ...n, summary: "changed" }, receipt), false);
-    assert.equal(await channel.verify(notification("bn_2"), { ...receipt, receiptId: "rc_bn_2" }), false);
+    assert.equal(
+      await channel.verify(notification("bn_2"), { ...receipt, receiptId: "rc_bn_2" }),
+      false,
+    );
     fs.writeFileSync(file, "");
     assert.equal(await channel.verify(n, receipt), false);
   });
@@ -127,7 +137,9 @@ describe("file notification channel", () => {
   it("throws when it cannot write, so the router treats the notice as undelivered", async () => {
     const blocker = path.join(tmp(), "blocker");
     fs.writeFileSync(blocker, "a file, not a directory");
-    await assert.rejects(makeFileChannel(path.join(blocker, "n.jsonl")).deliver(notification("bn_1")));
+    await assert.rejects(
+      makeFileChannel(path.join(blocker, "n.jsonl")).deliver(notification("bn_1")),
+    );
   });
 
   it("redacts a credential that reaches a notification", async () => {
@@ -156,7 +168,11 @@ describe("config", () => {
     environmentId: "env-1",
     stateDir: path.resolve(os.tmpdir(), "state"),
     notificationsFile: path.resolve(os.tmpdir(), "n.jsonl"),
-    subscription: { instanceId: "claude-subscription", configDir: path.resolve(os.tmpdir(), "sub"), env: { ANTHROPIC_API_KEY: "" } },
+    subscription: {
+      instanceId: "claude-subscription",
+      configDir: path.resolve(os.tmpdir(), "sub"),
+      env: { ANTHROPIC_API_KEY: "" },
+    },
     api: { instanceId: "claudeAgent", configDir: path.resolve(os.tmpdir(), "api") },
   });
 
@@ -168,25 +184,60 @@ describe("config", () => {
   });
 
   it("never accepts a credential in the file", () => {
-    assert.throws(() => parseRouterConfig({ ...good(), api: { ...good().api, env: { ANTHROPIC_API_KEY: "real-looking-value" } } }), /must be empty|credential/);
-    assert.throws(() => parseRouterConfig({ ...good(), api: { ...good().api, env: { ANTHROPIC_API_KEY: SENTINEL } } }), /credential|must be empty/);
-    assert.throws(() => parseRouterConfig({ ...good(), api: { ...good().api, env: { anthropic_auth_token: "x" } } }), /must be empty|credential/);
+    assert.throws(
+      () =>
+        parseRouterConfig({
+          ...good(),
+          api: { ...good().api, env: { ANTHROPIC_API_KEY: "real-looking-value" } },
+        }),
+      /must be empty|credential/,
+    );
+    assert.throws(
+      () =>
+        parseRouterConfig({
+          ...good(),
+          api: { ...good().api, env: { ANTHROPIC_API_KEY: SENTINEL } },
+        }),
+      /credential|must be empty/,
+    );
+    assert.throws(
+      () =>
+        parseRouterConfig({
+          ...good(),
+          api: { ...good().api, env: { anthropic_auth_token: "x" } },
+        }),
+      /must be empty|credential/,
+    );
     assert.throws(() => parseRouterConfig({ ...good(), note: SENTINEL }), /credential/);
   });
 
   it("requires the subscription instance to blank an inherited key", () => {
-    assert.throws(() => parseRouterConfig({ ...good(), subscription: { ...good().subscription, env: {} } }), /empty string/);
+    assert.throws(
+      () => parseRouterConfig({ ...good(), subscription: { ...good().subscription, env: {} } }),
+      /empty string/,
+    );
   });
 
   it("requires distinct instances and absolute paths", () => {
-    assert.throws(() => parseRouterConfig({ ...good(), api: { ...good().api, instanceId: "claude-subscription" } }), /different/);
+    assert.throws(
+      () =>
+        parseRouterConfig({ ...good(), api: { ...good().api, instanceId: "claude-subscription" } }),
+      /different/,
+    );
     assert.throws(() => parseRouterConfig({ ...good(), stateDir: "relative" }), /absolute/);
-    assert.throws(() => parseRouterConfig({ ...good(), subscription: { ...good().subscription, configDir: "~/x" } }), /absolute/);
+    assert.throws(
+      () =>
+        parseRouterConfig({
+          ...good(),
+          subscription: { ...good().subscription, configDir: "~/x" },
+        }),
+      /absolute/,
+    );
   });
 
   it("represents unlimited as null and rejects anything else, including Infinity", () => {
     assert.equal(parsePolicy({ apiMonthlyCapUsd: null }).apiMonthlyCapUsd, null);
-    for (const bad of [100, 0, Infinity, "unlimited", undefined === 1]) {
+    for (const bad of [100, 0, Infinity, "unlimited", undefined]) {
       assert.throws(() => parsePolicy({ apiMonthlyCapUsd: bad }), /must be null/);
     }
   });
@@ -205,7 +256,11 @@ describe("config", () => {
 });
 
 describe("auth probe environment", () => {
-  const instance = { instanceId: "i", role: "subscription", configDir: path.resolve(os.tmpdir(), "sub") } as const;
+  const instance = {
+    instanceId: "i",
+    role: "subscription",
+    configDir: path.resolve(os.tmpdir(), "sub"),
+  } as const;
 
   it("scopes the empty key and config dir to the instance without touching the host environment", () => {
     const host = { ANTHROPIC_API_KEY: SENTINEL, PATH: "/bin" };
@@ -217,8 +272,14 @@ describe("auth probe environment", () => {
   });
 
   it("drops case variants of an overridden name, as Windows reads names case-insensitively", () => {
-    const env = buildInstanceEnv({ anthropic_api_key: SENTINEL }, { ...instance, env: { ANTHROPIC_API_KEY: "" } });
-    assert.deepEqual(Object.keys(env).filter((k) => k.toUpperCase() === "ANTHROPIC_API_KEY"), ["ANTHROPIC_API_KEY"]);
+    const env = buildInstanceEnv(
+      { anthropic_api_key: SENTINEL },
+      { ...instance, env: { ANTHROPIC_API_KEY: "" } },
+    );
+    assert.deepEqual(
+      Object.keys(env).filter((k) => k.toUpperCase() === "ANTHROPIC_API_KEY"),
+      ["ANTHROPIC_API_KEY"],
+    );
     assert.equal(env.ANTHROPIC_API_KEY, "");
   });
 });
@@ -238,7 +299,11 @@ describe("verify CLI", () => {
         stateDir: path.join(root, "state"),
         notificationsFile: path.join(root, "n.jsonl"),
         claudeCommand: [process.execPath, path.join(here, "fixtures", "fake-claude.mjs")],
-        subscription: { instanceId: "claude-subscription", configDir: sub, env: { ANTHROPIC_API_KEY: "" } },
+        subscription: {
+          instanceId: "claude-subscription",
+          configDir: sub,
+          env: { ANTHROPIC_API_KEY: "" },
+        },
         api: { instanceId: "claudeAgent", configDir: api },
       }),
     );
@@ -262,7 +327,10 @@ describe("verify CLI", () => {
     const { code, out } = await run(configFor(tmp(), true));
     const report = JSON.parse(out);
     assert.equal(code, 0, out);
-    assert.deepEqual([report.ready, report.subscription.source, report.api.source], [true, "subscription", "api_key"]);
+    assert.deepEqual(
+      [report.ready, report.subscription.source, report.api.source],
+      [true, "subscription", "api_key"],
+    );
     assert.ok(!out.includes(SENTINEL));
   });
 
@@ -272,7 +340,10 @@ describe("verify CLI", () => {
     assert.equal(code, 1);
     assert.equal(report.ready, false);
     assert.ok(report.subscription.reasons.includes("not_logged_in"));
-    assert.ok(!report.subscription.reasons.includes("subscription_instance_would_bill_api_key"), "scoped empty key took effect");
+    assert.ok(
+      !report.subscription.reasons.includes("subscription_instance_would_bill_api_key"),
+      "scoped empty key took effect",
+    );
     assert.equal(report.api.verified, true);
     assert.ok(!out.includes(SENTINEL));
   });
@@ -291,7 +362,10 @@ describe("verify CLI", () => {
   it("reports a bad config and usage errors without a stack trace or secret", async () => {
     const lines: Array<string> = [];
     assert.equal(await main([], (l) => lines.push(l)), 2);
-    assert.equal(await main(["verify", "--config", path.join(tmp(), "none.json")], (l) => lines.push(l)), 2);
+    assert.equal(
+      await main(["verify", "--config", path.join(tmp(), "none.json")], (l) => lines.push(l)),
+      2,
+    );
     assert.ok(lines.every((l) => !l.includes("    at ")));
   });
 });

@@ -44,7 +44,12 @@ describe("wire format", () => {
   it("can call only the two read-only tools, and refuses anything else before a request", async () => {
     const env = setup();
     assert.deepEqual([...READ_ONLY_TOOLS].sort(), ["t3_thread_list", "t3_thread_read"]);
-    for (const tool of ["t3_thread_send", "t3_thread_launch", "t3_thread_interrupt", "delegate_task"]) {
+    for (const tool of [
+      "t3_thread_send",
+      "t3_thread_launch",
+      "t3_thread_interrupt",
+      "delegate_task",
+    ]) {
       await assert.rejects(env.client.callTool(tool, { threadId: "t1" }), (error: unknown) => {
         assert.ok(error instanceof McpFailure);
         assert.equal(error.code, "tool_not_allowed");
@@ -113,7 +118,10 @@ describe("backoff", () => {
       [1, 2, 3, 4, 5, 9].map((n) => backoffDelay(n, options, () => 1)),
       [1_000, 2_000, 4_000, 8_000, 8_000, 8_000],
     );
-    assert.equal(backoffDelay(3, options, () => 0), 2_000);
+    assert.equal(
+      backoffDelay(3, options, () => 0),
+      2_000,
+    );
   });
 });
 

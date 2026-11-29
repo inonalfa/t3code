@@ -1,4 +1,11 @@
-import type { AuthFacts, BillingSource, EnvFacts, EnvPresence, IdentityResult, ProviderRole } from "./types.ts";
+import type {
+  AuthFacts,
+  BillingSource,
+  EnvFacts,
+  EnvPresence,
+  IdentityResult,
+  ProviderRole,
+} from "./types.ts";
 
 const presence = (value: string | undefined): EnvPresence =>
   value === undefined ? "absent" : value.trim() === "" ? "empty" : "set";
@@ -19,7 +26,9 @@ export function describeEnv(env: Readonly<Record<string, string | undefined>>): 
     oauthTokenEnv: presence(get("CLAUDE_CODE_OAUTH_TOKEN")),
     baseUrlOverride: presence(get("ANTHROPIC_BASE_URL")) === "set",
     cloudProvider:
-      flag("CLAUDE_CODE_USE_BEDROCK") || flag("CLAUDE_CODE_USE_VERTEX") || flag("CLAUDE_CODE_USE_FOUNDRY"),
+      flag("CLAUDE_CODE_USE_BEDROCK") ||
+      flag("CLAUDE_CODE_USE_VERTEX") ||
+      flag("CLAUDE_CODE_USE_FOUNDRY"),
   };
 }
 
@@ -47,7 +56,9 @@ export function parseCliAuthStatus(
     ...(str("authMethod") !== undefined ? { authMethod: str("authMethod")! } : {}),
     ...(str("apiProvider") !== undefined ? { apiProvider: str("apiProvider")! } : {}),
     ...(str("apiKeySource") !== undefined ? { apiKeySource: str("apiKeySource")! } : {}),
-    ...(str("subscriptionType") !== undefined ? { subscriptionType: str("subscriptionType")! } : {}),
+    ...(str("subscriptionType") !== undefined
+      ? { subscriptionType: str("subscriptionType")! }
+      : {}),
     env,
   };
 }

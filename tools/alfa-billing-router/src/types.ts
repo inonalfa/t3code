@@ -124,6 +124,8 @@ export interface RunRecord {
   classification: Classification | null;
   checkpoint: Checkpoint | null;
   launch: LaunchRecord;
+  /** Structured provider evidence recorded while the run was active; the only input to quota confirmation. */
+  evidence: FailureEvidence | null;
 }
 
 export interface TaskState {

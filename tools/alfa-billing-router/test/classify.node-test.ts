@@ -10,14 +10,18 @@ const classify = (evidence: FailureEvidence, billingSource: BillingSource = "sub
 
 describe("rate-limit and failure classification", () => {
   it("confirms subscription exhaustion only from a rejected subscription window", () => {
-    const c = classify({ rateLimit: { status: "rejected", type: "five_hour", resetsAt: "2026-12-01T15:00:00Z" } });
+    const c = classify({
+      rateLimit: { status: "rejected", type: "five_hour", resetsAt: "2026-12-01T15:00:00Z" },
+    });
     assert.equal(c.kind, "subscription_quota_exhausted");
     assert.equal(c.confirmed, true);
     assert.equal(c.resetsAt, "2026-12-01T15:00:00.000Z");
   });
 
   it("accepts epoch-second reset times", () => {
-    const c = classify({ rateLimit: { status: "rejected", type: "seven_day", resetsAt: 1_796_000_000 } });
+    const c = classify({
+      rateLimit: { status: "rejected", type: "seven_day", resetsAt: 1_796_000_000 },
+    });
     assert.equal(c.resetsAt, new Date(1_796_000_000_000).toISOString());
   });
 
@@ -31,14 +35,26 @@ describe("rate-limit and failure classification", () => {
   });
 
   it("does not treat wording alone, or a bare 429, as confirmed exhaustion", () => {
-    assert.notEqual(classify({ message: "5-hour limit reached" }).kind, "subscription_quota_exhausted");
+    assert.notEqual(
+      classify({ message: "5-hour limit reached" }).kind,
+      "subscription_quota_exhausted",
+    );
     const c429 = classify({ httpStatus: 429 });
-    assert.deepEqual([c429.kind, c429.confirmed, c429.retryable], ["rate_limited_ambiguous", false, true]);
+    assert.deepEqual(
+      [c429.kind, c429.confirmed, c429.retryable],
+      ["rate_limited_ambiguous", false, true],
+    );
   });
 
   it("does not treat a warning or an allowed window as exhaustion", () => {
-    assert.equal(classify({ rateLimit: { status: "allowed_warning", type: "five_hour" } }).confirmed, false);
-    assert.equal(classify({ rateLimit: { status: "allowed", type: "five_hour" } }).confirmed, false);
+    assert.equal(
+      classify({ rateLimit: { status: "allowed_warning", type: "five_hour" } }).confirmed,
+      false,
+    );
+    assert.equal(
+      classify({ rateLimit: { status: "allowed", type: "five_hour" } }).confirmed,
+      false,
+    );
   });
 
   it("does not treat an unrecognised rejected window as confirmed", () => {
@@ -69,17 +85,27 @@ describe("rate-limit and failure classification", () => {
   });
 
   it("keeps a server error that mentions limits out of the quota class", () => {
-    const c = classify({ httpStatus: 529, message: "overloaded: usage limit reached upstream", providerClass: "usage_limit" });
+    const c = classify({
+      httpStatus: 529,
+      message: "overloaded: usage limit reached upstream",
+      providerClass: "usage_limit",
+    });
     assert.equal(c.kind, "server");
     assert.equal(c.confirmed, false);
   });
 
   it("treats auth as auth even when the same run also reports a limit", () => {
-    assert.equal(classify({ httpStatus: 401, rateLimit: { status: "rejected", type: "five_hour" } }).kind, "auth");
+    assert.equal(
+      classify({ httpStatus: 401, rateLimit: { status: "rejected", type: "five_hour" } }).kind,
+      "auth",
+    );
   });
 
   it("marks provider-side API caps terminal and never as subscription quota", () => {
-    const c = classify({ httpStatus: 400, message: "Your credit balance is too low to access the API" }, "api_key");
+    const c = classify(
+      { httpStatus: 400, message: "Your credit balance is too low to access the API" },
+      "api_key",
+    );
     assert.deepEqual([c.kind, c.retryable], ["api_cap_exhausted", false]);
     assert.equal(classify({ httpStatus: 429 }, "api_key").kind, "rate_limited_ambiguous");
   });
@@ -93,13 +119,25 @@ describe("rate-limit and failure classification", () => {
 describe("recovery from a usage snapshot", () => {
   const cfg = { recoveryMaxUsedPercent: 90 };
   it("verifies only when every window is known and below the threshold", () => {
-    assert.equal(recoveryFromUsage([{ kind: "session", usedPercent: 12 }, { kind: "weekly", usedPercent: 40 }], cfg).verified, true);
+    assert.equal(
+      recoveryFromUsage(
+        [
+          { kind: "session", usedPercent: 12 },
+          { kind: "weekly", usedPercent: 40 },
+        ],
+        cfg,
+      ).verified,
+      true,
+    );
     assert.equal(recoveryFromUsage([{ kind: "session", usedPercent: 95 }], cfg).verified, false);
   });
   it("treats unknown or missing quotas as not recovered", () => {
     assert.equal(recoveryFromUsage(undefined, cfg).verified, false);
     assert.equal(recoveryFromUsage([], cfg).verified, false);
     assert.equal(recoveryFromUsage([{ kind: "session", usedPercent: null }], cfg).verified, false);
-    assert.equal(recoveryFromUsage([{ kind: "session", usedPercent: Number.NaN }], cfg).verified, false);
+    assert.equal(
+      recoveryFromUsage([{ kind: "session", usedPercent: Number.NaN }], cfg).verified,
+      false,
+    );
   });
 });

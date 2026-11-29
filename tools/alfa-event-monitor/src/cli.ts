@@ -12,7 +12,11 @@ const once = process.argv.includes("--once");
 const main = async (): Promise<number> => {
   const config = parseConfig(process.env, process.cwd());
   const redact = makeRedactor([config.token]);
-  const log = makeLogger((line) => process.stderr.write(`${line}\n`), redact, () => new Date());
+  const log = makeLogger(
+    (line) => process.stderr.write(`${line}\n`),
+    redact,
+    () => new Date(),
+  );
   const client = makeMcpClient({
     url: config.mcpUrl,
     // Read per request so a token file replaced by a person is picked up after a restart.
@@ -20,8 +24,10 @@ const main = async (): Promise<number> => {
     fetch,
     timeoutMs: config.requestTimeoutMs,
   });
-  const store: StateStore = makeFileStore(config.stateFile, config.monitor.environmentId, (movedTo) =>
-    log.warn("state_quarantined", { movedTo }),
+  const store: StateStore = makeFileStore(
+    config.stateFile,
+    config.monitor.environmentId,
+    (movedTo) => log.warn("state_quarantined", { movedTo }),
   );
   process.once("exit", () => store.release?.());
   const monitor = createMonitor({

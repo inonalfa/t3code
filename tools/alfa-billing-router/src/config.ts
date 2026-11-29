@@ -20,7 +20,11 @@ export const DEFAULT_POLICY: PolicyConfig = {
   requirePaidConsent: true,
 };
 
-const SECRET_ENV_NAMES = new Set(["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]);
+const SECRET_ENV_NAMES = new Set([
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_AUTH_TOKEN",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+]);
 
 export interface RouterFileConfig {
   readonly environmentId: string;
@@ -56,7 +60,9 @@ export function parsePolicy(raw: unknown): PolicyConfig {
     fail("policy.mode must be disabled, shadow or active");
   }
   if (merged.apiMonthlyCapUsd !== null) {
-    fail("policy.apiMonthlyCapUsd must be null: ALFA sets no cap and does not track spend (provider caps still apply)");
+    fail(
+      "policy.apiMonthlyCapUsd must be null: ALFA sets no cap and does not track spend (provider caps still apply)",
+    );
   }
   if (typeof merged.allowTrialRunAfterCooldown !== "boolean") {
     fail("policy.allowTrialRunAfterCooldown must be boolean");
@@ -66,7 +72,12 @@ export function parsePolicy(raw: unknown): PolicyConfig {
     fail("policy.recoveryMaxUsedPercent must be in (0, 100]");
   }
   const backoffBaseMs = integer("policy.backoffBaseMs", merged.backoffBaseMs, 1, 3_600_000);
-  const backoffMaxMs = integer("policy.backoffMaxMs", merged.backoffMaxMs, backoffBaseMs, 86_400_000);
+  const backoffMaxMs = integer(
+    "policy.backoffMaxMs",
+    merged.backoffMaxMs,
+    backoffBaseMs,
+    86_400_000,
+  );
   return {
     mode: merged.mode as PolicyConfig["mode"],
     maxTransientRetries: integer("policy.maxTransientRetries", merged.maxTransientRetries, 0, 10),
@@ -90,14 +101,18 @@ export function parsePolicy(raw: unknown): PolicyConfig {
     maxDeliveryAttempts: integer("policy.maxDeliveryAttempts", merged.maxDeliveryAttempts, 1, 20),
     lockTtlMs: integer("policy.lockTtlMs", merged.lockTtlMs, 1_000, 3_600_000),
     planTtlMs: integer("policy.planTtlMs", merged.planTtlMs, 1_000, 86_400_000),
-    requireHumanReceiptForPaid: requireTrue("policy.requireHumanReceiptForPaid", merged.requireHumanReceiptForPaid),
+    requireHumanReceiptForPaid: requireTrue(
+      "policy.requireHumanReceiptForPaid",
+      merged.requireHumanReceiptForPaid,
+    ),
     requirePaidConsent: requireTrue("policy.requirePaidConsent", merged.requirePaidConsent),
   };
 }
 
 function parseInstance(name: string, raw: unknown, role: InstanceConfig["role"]) {
   const r = (raw ?? {}) as Record<string, unknown>;
-  if (typeof r.instanceId !== "string" || r.instanceId.trim() === "") fail(`${name}.instanceId is required`);
+  if (typeof r.instanceId !== "string" || r.instanceId.trim() === "")
+    fail(`${name}.instanceId is required`);
   if (typeof r.configDir !== "string" || !path.isAbsolute(r.configDir)) {
     fail(`${name}.configDir must be an absolute path`);
   }
@@ -119,22 +134,32 @@ function parseInstance(name: string, raw: unknown, role: InstanceConfig["role"])
 }
 
 export function parseRouterConfig(raw: unknown): RouterFileConfig {
-  if (containsSecret(JSON.stringify(raw ?? null))) fail("the file contains something shaped like a credential");
+  if (containsSecret(JSON.stringify(raw ?? null)))
+    fail("the file contains something shaped like a credential");
   const r = (raw ?? {}) as Record<string, unknown>;
-  if (typeof r.environmentId !== "string" || r.environmentId === "") fail("environmentId is required");
-  if (typeof r.stateDir !== "string" || !path.isAbsolute(r.stateDir)) fail("stateDir must be absolute");
+  if (typeof r.environmentId !== "string" || r.environmentId === "")
+    fail("environmentId is required");
+  if (typeof r.stateDir !== "string" || !path.isAbsolute(r.stateDir))
+    fail("stateDir must be absolute");
   if (typeof r.notificationsFile !== "string" || !path.isAbsolute(r.notificationsFile)) {
     fail("notificationsFile must be absolute");
   }
   const command = r.claudeCommand ?? ["claude"];
-  if (!Array.isArray(command) || command.length === 0 || command.some((c) => typeof c !== "string")) {
+  if (
+    !Array.isArray(command) ||
+    command.length === 0 ||
+    command.some((c) => typeof c !== "string")
+  ) {
     fail("claudeCommand must be a non-empty array of strings");
   }
   const subscription = parseInstance("subscription", r.subscription, "subscription");
   const api = parseInstance("api", r.api, "api");
-  if (subscription.instanceId === api.instanceId) fail("subscription and api must be different instances");
+  if (subscription.instanceId === api.instanceId)
+    fail("subscription and api must be different instances");
   if (subscription.env.ANTHROPIC_API_KEY !== "") {
-    fail("subscription.env.ANTHROPIC_API_KEY must be set to an empty string so an inherited key cannot bill the subscription instance");
+    fail(
+      "subscription.env.ANTHROPIC_API_KEY must be set to an empty string so an inherited key cannot bill the subscription instance",
+    );
   }
   return {
     environmentId: r.environmentId as string,
@@ -150,9 +175,11 @@ export function parseRouterConfig(raw: unknown): RouterFileConfig {
 /** Reads the owner's consent file. It never creates one; absence means no consent. */
 export function parseConsentGrant(raw: unknown): ConsentGrant {
   const r = (raw ?? {}) as Record<string, unknown>;
-  if (typeof r.grantedBy !== "string" || r.grantedBy.trim() === "") fail("consent.grantedBy is required");
+  if (typeof r.grantedBy !== "string" || r.grantedBy.trim() === "")
+    fail("consent.grantedBy is required");
   for (const key of ["grantedAt", "expiresAt"] as const) {
-    if (typeof r[key] !== "string" || !Number.isFinite(Date.parse(r[key]))) fail(`consent.${key} must be an ISO date`);
+    if (typeof r[key] !== "string" || !Number.isFinite(Date.parse(r[key])))
+      fail(`consent.${key} must be an ISO date`);
   }
   const expires = Date.parse(r.expiresAt as string);
   const granted = Date.parse(r.grantedAt as string);
@@ -160,7 +187,11 @@ export function parseConsentGrant(raw: unknown): ConsentGrant {
     fail("consent must expire within 90 days of being granted");
   }
   const projects = r.projectIds;
-  if (!Array.isArray(projects) || projects.length === 0 || projects.some((p) => typeof p !== "string" || p === "")) {
+  if (
+    !Array.isArray(projects) ||
+    projects.length === 0 ||
+    projects.some((p) => typeof p !== "string" || p === "")
+  ) {
     fail("consent.projectIds must list the projects it covers");
   }
   return {

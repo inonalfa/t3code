@@ -80,12 +80,18 @@ describe("cli --once against a loopback server", () => {
         .trim()
         .split("\n")
         .map((line) => JSON.parse(line) as { kind: string; taskSuccessVerified: boolean });
-      assert.deepEqual(lines.map((line) => line.kind), ["turn_failed"]);
+      assert.deepEqual(
+        lines.map((line) => line.kind),
+        ["turn_failed"],
+      );
       assert.equal(lines[0]!.taskSuccessVerified, false);
 
       const third = await run(env);
       assert.equal(third.code, 0, third.stderr);
-      assert.equal(fs.readFileSync(env.T3_MONITOR_NOTIFY_FILE, "utf8").trim().split("\n").length, 1);
+      assert.equal(
+        fs.readFileSync(env.T3_MONITOR_NOTIFY_FILE, "utf8").trim().split("\n").length,
+        1,
+      );
 
       const everything = first.stderr + second.stderr + third.stderr + first.stdout;
       assert.equal(everything.includes(TOKEN), false);

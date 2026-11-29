@@ -69,7 +69,11 @@ describe("quota classification needs structured evidence", () => {
     const c = classifyFailure({
       billingSource: sub,
       evidence: {
-        rateLimit: { status: "rejected", type: "seven_day_overage_included", resetsAt: 1_900_000_000 },
+        rateLimit: {
+          status: "rejected",
+          type: "seven_day_overage_included",
+          resetsAt: 1_900_000_000,
+        },
       },
     });
     assert.equal(c.confirmed, true);
@@ -147,7 +151,10 @@ describe("state file", () => {
     const store = new FileStore(h.dir, h.clock);
     const done = store.transact(() => {
       fs.rmSync(lock, { force: true });
-      fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, token: "someone-else", at: Date.now() }));
+      fs.writeFileSync(
+        lock,
+        JSON.stringify({ pid: process.pid, token: "someone-else", at: Date.now() }),
+      );
       inside = true;
     });
     await done;
@@ -169,7 +176,10 @@ describe("paid use needs a receipt a person can have seen", () => {
     const router = h.newRouter({ channel });
     await runOnce(h, { outcome: "failed", failure: QUOTA_FAILURE, checkpoint: CHECKPOINT });
     const plan = await router.planRun(req());
-    assert.deepEqual([plan.status, (plan as { reason?: string }).reason], ["blocked", "notification_unverifiable"]);
+    assert.deepEqual(
+      [plan.status, (plan as { reason?: string }).reason],
+      ["blocked", "notification_unverifiable"],
+    );
     assert.equal(channel.deliverCalls, 1, "only the hold notice was sent");
   });
 
@@ -184,13 +194,26 @@ describe("paid use needs the owner's standing consent", () => {
   it("blocks without consent, with expired consent, and for a project outside its scope", async () => {
     for (const consent of [
       undefined,
-      { grantedBy: "owner", grantedAt: "2026-11-01T00:00:00.000Z", expiresAt: "2026-11-02T00:00:00.000Z", projectIds: ["project-1"] },
-      { grantedBy: "owner", grantedAt: "2026-11-01T00:00:00.000Z", expiresAt: "2027-01-01T00:00:00.000Z", projectIds: ["other"] },
+      {
+        grantedBy: "owner",
+        grantedAt: "2026-11-01T00:00:00.000Z",
+        expiresAt: "2026-11-02T00:00:00.000Z",
+        projectIds: ["project-1"],
+      },
+      {
+        grantedBy: "owner",
+        grantedAt: "2026-11-01T00:00:00.000Z",
+        expiresAt: "2027-01-01T00:00:00.000Z",
+        projectIds: ["other"],
+      },
     ]) {
       const h = makeHarness({ consent: consent === undefined ? null : consent });
       await runOnce(h, { outcome: "failed", failure: QUOTA_FAILURE, checkpoint: CHECKPOINT });
       const plan = await h.router.planRun(req());
-      assert.deepEqual([plan.status, (plan as { reason?: string }).reason], ["blocked", "consent_missing"]);
+      assert.deepEqual(
+        [plan.status, (plan as { reason?: string }).reason],
+        ["blocked", "consent_missing"],
+      );
     }
   });
 
@@ -227,7 +250,9 @@ describe("launch is a durable intent with an explicit outcome", () => {
   it("confirms a launch with the thread it started, once", async () => {
     const h = makeHarness();
     const plan = await dispatched(h);
-    assert.deepEqual(await h.router.confirmLaunch(plan.runId, { threadId: "thread-9" }), { ok: true });
+    assert.deepEqual(await h.router.confirmLaunch(plan.runId, { threadId: "thread-9" }), {
+      ok: true,
+    });
     assert.deepEqual(await h.router.confirmLaunch(plan.runId, { threadId: "thread-10" }), {
       ok: false,
       reason: "already_confirmed",
@@ -240,8 +265,14 @@ describe("launch is a durable intent with an explicit outcome", () => {
     const plan = await dispatched(h);
     await h.router.markLaunchAmbiguous(plan.runId, "adapter timed out");
     const next = await h.router.planRun(req());
-    assert.deepEqual([next.status, (next as { reason?: string }).reason], ["blocked", "run_active"]);
-    assert.deepEqual((await h.router.unresolvedLaunches()).map((r) => r.runId), [plan.runId]);
+    assert.deepEqual(
+      [next.status, (next as { reason?: string }).reason],
+      ["blocked", "run_active"],
+    );
+    assert.deepEqual(
+      (await h.router.unresolvedLaunches()).map((r) => r.runId),
+      [plan.runId],
+    );
   });
 
   it("releases an ambiguous launch only on an explicit operator decision", async () => {
@@ -252,7 +283,10 @@ describe("launch is a durable intent with an explicit outcome", () => {
       ok: false,
       reason: "operator_decision_required",
     });
-    assert.deepEqual(await h.router.abandonLaunch(plan.runId, { reason: "checked", operator: "owner" }), { ok: true });
+    assert.deepEqual(
+      await h.router.abandonLaunch(plan.runId, { reason: "checked", operator: "owner" }),
+      { ok: true },
+    );
     const next = await h.router.planRun(req());
     assert.equal(next.status, "authorized");
   });
@@ -260,7 +294,10 @@ describe("launch is a durable intent with an explicit outcome", () => {
   it("does not count an abandoned launch as a switch or a transient failure", async () => {
     const h = makeHarness();
     const plan = await dispatched(h);
-    await h.router.abandonLaunch(plan.runId, { reason: "adapter refused before sending", definitive: true });
+    await h.router.abandonLaunch(plan.runId, {
+      reason: "adapter refused before sending",
+      definitive: true,
+    });
     const task = h.store.read().tasks["task-1"]!;
     assert.equal(task.activeRunId, null);
     assert.deepEqual(task.retryCounts, { subscription: 0, api: 0 });

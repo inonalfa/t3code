@@ -113,7 +113,10 @@ export class FileStore {
 
   private lockHolder(): { pid: number; token: string } | undefined {
     try {
-      const held = JSON.parse(fs.readFileSync(this.lockPath, "utf8")) as { pid?: unknown; token?: unknown };
+      const held = JSON.parse(fs.readFileSync(this.lockPath, "utf8")) as {
+        pid?: unknown;
+        token?: unknown;
+      };
       return typeof held.pid === "number" && typeof held.token === "string"
         ? { pid: held.pid, token: held.token }
         : undefined;
@@ -142,7 +145,10 @@ export class FileStore {
           const gone = holder === undefined ? age > STATE_LOCK_STALE_MS : !processAlive(holder.pid);
           if ((gone && age > STATE_LOCK_STALE_MS) || age > STATE_LOCK_HUNG_MS) {
             // Rename is atomic, so only one waiter removes it.
-            fs.renameSync(this.lockPath, `${this.lockPath}.stale.${crypto.randomBytes(4).toString("hex")}`);
+            fs.renameSync(
+              this.lockPath,
+              `${this.lockPath}.stale.${crypto.randomBytes(4).toString("hex")}`,
+            );
             continue;
           }
         } catch {
@@ -185,7 +191,9 @@ export class FileStore {
   }
 
   /** `fn` must be synchronous: it runs while the lock is held. */
-  async transact<T>(fn: (state: State, audit: (type: string, data: unknown) => void) => T): Promise<T> {
+  async transact<T>(
+    fn: (state: State, audit: (type: string, data: unknown) => void) => T,
+  ): Promise<T> {
     await this.acquire();
     try {
       const state = this.read();
@@ -222,7 +230,14 @@ export class FileStore {
     }
     const at = new Date(this.clock.now()).toISOString();
     const safe = redactDeep(data);
-    const entry: AuditEntry = { seq, at, type, data: safe, prev, hash: entryHash(seq, at, type, safe, prev) };
+    const entry: AuditEntry = {
+      seq,
+      at,
+      type,
+      data: safe,
+      prev,
+      hash: entryHash(seq, at, type, safe, prev),
+    };
     const fd = fs.openSync(this.auditPath, "a", 0o600);
     try {
       fs.writeFileSync(fd, `${JSON.stringify(entry)}\n`);

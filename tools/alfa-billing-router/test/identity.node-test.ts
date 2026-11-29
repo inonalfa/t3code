@@ -1,14 +1,30 @@
 import * as assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { describeEnv, factsFromT3Snapshot, parseCliAuthStatus, verifyIdentity } from "../src/identity.ts";
+import {
+  describeEnv,
+  factsFromT3Snapshot,
+  parseCliAuthStatus,
+  verifyIdentity,
+} from "../src/identity.ts";
 import type { AuthFacts } from "../src/types.ts";
 import { API_OK, ENV_API, ENV_SUB, SENTINEL, SUB_OK } from "./harness.ts";
 
 // Captured from Claude Code 2.1.332: scoped empty ANTHROPIC_API_KEY, fresh config dir.
-const CAPTURED_SIGNED_OUT = JSON.stringify({ loggedIn: false, authMethod: "none", apiProvider: "firstParty", analyticsDisabled: false, loginExpiresAt: null });
+const CAPTURED_SIGNED_OUT = JSON.stringify({
+  loggedIn: false,
+  authMethod: "none",
+  apiProvider: "firstParty",
+  analyticsDisabled: false,
+  loginExpiresAt: null,
+});
 // Captured from the same version, same dir, key inherited from the environment.
-const CAPTURED_API_KEY = JSON.stringify({ loggedIn: true, authMethod: "api_key", apiProvider: "firstParty", apiKeySource: "ANTHROPIC_API_KEY" });
+const CAPTURED_API_KEY = JSON.stringify({
+  loggedIn: true,
+  authMethod: "api_key",
+  apiProvider: "firstParty",
+  apiKeySource: "ANTHROPIC_API_KEY",
+});
 
 describe("verified billing identity", () => {
   it("verifies a signed-in subscription instance with no key in its environment", () => {
@@ -18,7 +34,10 @@ describe("verified billing identity", () => {
   });
 
   it("refuses a subscription instance that would bill an inherited API key (the owner's current default)", () => {
-    const facts = parseCliAuthStatus(CAPTURED_API_KEY, { ...ENV_SUB, anthropicApiKey: "set" }) as AuthFacts;
+    const facts = parseCliAuthStatus(CAPTURED_API_KEY, {
+      ...ENV_SUB,
+      anthropicApiKey: "set",
+    }) as AuthFacts;
     const r = verifyIdentity("subscription", facts);
     assert.equal(r.verified, false);
     assert.equal(r.source, "api_key");
@@ -34,7 +53,10 @@ describe("verified billing identity", () => {
   });
 
   it("verifies the API instance from the captured api_key shape", () => {
-    const facts = parseCliAuthStatus(CAPTURED_API_KEY, { ...ENV_SUB, anthropicApiKey: "set" }) as AuthFacts;
+    const facts = parseCliAuthStatus(CAPTURED_API_KEY, {
+      ...ENV_SUB,
+      anthropicApiKey: "set",
+    }) as AuthFacts;
     const r = verifyIdentity("api", facts);
     assert.deepEqual([r.verified, r.source], [true, "api_key"]);
   });
@@ -47,15 +69,35 @@ describe("verified billing identity", () => {
 
   it("fails closed on missing facts, cloud providers, base URL overrides, and token env", () => {
     assert.equal(verifyIdentity("subscription", undefined).verified, false);
-    assert.equal(verifyIdentity("subscription", { ...SUB_OK, apiProvider: "bedrock" }).verified, false);
+    assert.equal(
+      verifyIdentity("subscription", { ...SUB_OK, apiProvider: "bedrock" }).verified,
+      false,
+    );
     const { apiProvider: _omitted, ...withoutProvider } = SUB_OK;
     assert.equal(verifyIdentity("subscription", withoutProvider).verified, false);
-    assert.ok(verifyIdentity("subscription", { ...SUB_OK, env: { ...ENV_SUB, baseUrlOverride: true } }).reasons.includes("base_url_override"));
-    assert.ok(verifyIdentity("subscription", { ...SUB_OK, env: { ...ENV_SUB, cloudProvider: true } }).reasons.includes("cloud_provider_billing"));
     assert.ok(
-      verifyIdentity("subscription", { ...SUB_OK, env: { ...ENV_SUB, oauthTokenEnv: "set" } }).reasons.includes("oauth_token_env_not_supported"),
+      verifyIdentity("subscription", {
+        ...SUB_OK,
+        env: { ...ENV_SUB, baseUrlOverride: true },
+      }).reasons.includes("base_url_override"),
     );
-    assert.equal(verifyIdentity("subscription", { ...SUB_OK, env: { ...ENV_SUB, anthropicAuthToken: "set" } }).verified, false);
+    assert.ok(
+      verifyIdentity("subscription", {
+        ...SUB_OK,
+        env: { ...ENV_SUB, cloudProvider: true },
+      }).reasons.includes("cloud_provider_billing"),
+    );
+    assert.ok(
+      verifyIdentity("subscription", {
+        ...SUB_OK,
+        env: { ...ENV_SUB, oauthTokenEnv: "set" },
+      }).reasons.includes("oauth_token_env_not_supported"),
+    );
+    assert.equal(
+      verifyIdentity("subscription", { ...SUB_OK, env: { ...ENV_SUB, anthropicAuthToken: "set" } })
+        .verified,
+      false,
+    );
   });
 
   it("rejects non-JSON and non-object auth status output", () => {
@@ -72,13 +114,33 @@ describe("verified billing identity", () => {
     assert.equal(verifyIdentity("subscription", snapshotSub).verified, false);
     assert.equal(verifyIdentity("api", { ...snapshotApi, env: ENV_API }).verified, true);
     assert.equal(verifyIdentity("subscription", { ...snapshotSub, env: ENV_SUB }).verified, true);
-    assert.equal(verifyIdentity("subscription", factsFromT3Snapshot({ status: "authenticated", authType: "apiKey" })).verified, false);
-    assert.equal(verifyIdentity("subscription", factsFromT3Snapshot({ status: "unauthenticated", authType: undefined })).verified, false);
-    assert.equal(verifyIdentity("api", factsFromT3Snapshot({ status: "authenticated", authType: "bedrock" })).verified, false);
+    assert.equal(
+      verifyIdentity(
+        "subscription",
+        factsFromT3Snapshot({ status: "authenticated", authType: "apiKey" }),
+      ).verified,
+      false,
+    );
+    assert.equal(
+      verifyIdentity(
+        "subscription",
+        factsFromT3Snapshot({ status: "unauthenticated", authType: undefined }),
+      ).verified,
+      false,
+    );
+    assert.equal(
+      verifyIdentity("api", factsFromT3Snapshot({ status: "authenticated", authType: "bedrock" }))
+        .verified,
+      false,
+    );
   });
 
   it("describes the environment by presence only and never carries a value", () => {
-    const facts = describeEnv({ ANTHROPIC_API_KEY: SENTINEL, anthropic_auth_token: "", CLAUDE_CODE_USE_BEDROCK: "1" });
+    const facts = describeEnv({
+      ANTHROPIC_API_KEY: SENTINEL,
+      anthropic_auth_token: "",
+      CLAUDE_CODE_USE_BEDROCK: "1",
+    });
     assert.deepEqual(facts, {
       anthropicApiKey: "set",
       anthropicAuthToken: "empty",

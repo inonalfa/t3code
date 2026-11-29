@@ -12,7 +12,10 @@ const usage = "usage: node src/cli.ts verify --config <router.json>";
  * `verify` checks both Claude instances' billing identity and prints a report. It starts no run, changes
  * no setting, and makes no model call. Exit code 0 only when both identities are verified.
  */
-export async function main(argv: ReadonlyArray<string>, write: (line: string) => void): Promise<number> {
+export async function main(
+  argv: ReadonlyArray<string>,
+  write: (line: string) => void,
+): Promise<number> {
   const [command, flag, file] = argv;
   if (command !== "verify" || flag !== "--config" || !file) {
     write(usage);
@@ -27,7 +30,8 @@ export async function main(argv: ReadonlyArray<string>, write: (line: string) =>
   }
   const probe = makeCliAuthProbe({
     command: config.claudeCommand,
-    instanceEnv: (instance) => (instance.role === "subscription" ? config.subscription.env : config.api.env),
+    instanceEnv: (instance) =>
+      instance.role === "subscription" ? config.subscription.env : config.api.env,
   });
   const [sub, api] = await Promise.all([probe(config.subscription), probe(config.api)]);
   const subscription = verifyIdentity("subscription", sub);

@@ -42,7 +42,9 @@ export type ActiveDecision =
       readonly isSwitch: boolean;
     };
 
-export type Decision = ActiveDecision | { readonly action: "shadow"; readonly wouldDo: ActiveDecision };
+export type Decision =
+  | ActiveDecision
+  | { readonly action: "shadow"; readonly wouldDo: ActiveDecision };
 
 export interface DecideInput {
   readonly config: PolicyConfig;
@@ -92,9 +94,11 @@ function decideActive(i: DecideInput): ActiveDecision {
   };
 
   const fallback = (last: RunRecord | undefined): ActiveDecision => {
-    if (!identities.api.verified) return block("api_identity_unverified", identities.api.reasons.join(","));
+    if (!identities.api.verified)
+      return block("api_identity_unverified", identities.api.reasons.join(","));
     if (last?.outcome === "failed") {
-      if (task.fallbackSwitches >= config.maxFallbackSwitchesPerTask) return block("fallback_budget_exhausted");
+      if (task.fallbackSwitches >= config.maxFallbackSwitchesPerTask)
+        return block("fallback_budget_exhausted");
       if (!last.checkpoint) return block("no_checkpoint");
       return run("api", "subscription_quota_exhausted", null, true);
     }
@@ -104,7 +108,8 @@ function decideActive(i: DecideInput): ActiveDecision {
   const last = lastSettled(task);
   const { subscription } = i;
   const cooldownUntil = Date.parse(subscription.cooldownUntil ?? "");
-  const cooling = subscription.status === "exhausted" && Number.isFinite(cooldownUntil) && now < cooldownUntil;
+  const cooling =
+    subscription.status === "exhausted" && Number.isFinite(cooldownUntil) && now < cooldownUntil;
 
   const routeByState = (): ActiveDecision => {
     if (subscription.status !== "exhausted") return run("subscription", "default");
@@ -118,7 +123,8 @@ function decideActive(i: DecideInput): ActiveDecision {
     const c = last.classification;
     if (!c) return block("unclassified_failure", "failed run without classification");
     if (c.kind === "subscription_quota_exhausted") {
-      if (!c.confirmed || last.provider !== "subscription") return block("unclassified_failure", "unconfirmed quota");
+      if (!c.confirmed || last.provider !== "subscription")
+        return block("unclassified_failure", "unconfirmed quota");
       // Once the cooldown has passed the quota has probably reset, so the recovery path decides.
       return cooling ? fallback(last) : routeByState();
     }

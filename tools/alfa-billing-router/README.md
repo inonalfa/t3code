@@ -16,21 +16,21 @@ This is the owner's ordinary individual use of unmodified Claude Code, each inst
 
 ## What works now (tested with mock providers)
 
-| Requirement | State |
-| --- | --- |
-| Verified billing identity per instance (subscription vs API key), fail closed | Works. From `claude auth status` JSON and from T3's own provider snapshot (`factsFromT3Snapshot`) |
-| Confirmed quota exhaustion vs network / server / permission / auth / validation / ambiguous 429 | Works. Only a rejected subscription window (or `usage_limit` plus limit wording) on a run whose identity was verified as subscription is "confirmed" |
-| No silent paid fallback | Works. Every paid run needs its own notice that is durably recorded, delivered, and independently verified before the plan is authorised |
-| Notification failure blocks paid use | Works, including "accepted but not verifiable", and a bounded attempt count |
-| Durable outbox, idempotent by event ID, audit hash chain | Works (file-backed, atomic writes, cross-process lock) |
-| No ALFA monthly cap | `apiMonthlyCapUsd` is `null` and no other value is accepted. Provider-side caps are classified as terminal (`api_cap_exhausted`), not retried |
-| Bounded retries, backoff, cooldown, deduplication, per-task lock | Works |
-| No duplicate concurrent work / no double dispatch | Works: one outstanding plan per task, `commitDispatch` succeeds once, identity re-checked at dispatch |
-| Active runs never switched or restarted | Works: planning is refused while a run is active; the router only acts at a settled-run boundary |
-| Context handoff | Works: bounded, redacted checkpoint plus a do-not-replay list; same config dir resumes in thread, different config dirs get a new thread from the checkpoint |
-| Return to subscription | Works at the next run boundary, after a cooldown **and** verified recovery (`recoveryFromUsage`, or an optional free trial run on the subscription) |
-| Shadow mode / readiness gate | Works. Default `disabled`; `shadow` reports decisions and authorises nothing |
-| `verify` CLI | Works against a fake `claude`; not yet run against a real subscription login |
+| Requirement                                                                                     | State                                                                                                                                                        |
+| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Verified billing identity per instance (subscription vs API key), fail closed                   | Works. From `claude auth status` JSON and from T3's own provider snapshot (`factsFromT3Snapshot`)                                                            |
+| Confirmed quota exhaustion vs network / server / permission / auth / validation / ambiguous 429 | Works. Only a rejected subscription window (or `usage_limit` plus limit wording) on a run whose identity was verified as subscription is "confirmed"         |
+| No silent paid fallback                                                                         | Works. Every paid run needs its own notice that is durably recorded, delivered, and independently verified before the plan is authorised                     |
+| Notification failure blocks paid use                                                            | Works, including "accepted but not verifiable", and a bounded attempt count                                                                                  |
+| Durable outbox, idempotent by event ID, audit hash chain                                        | Works (file-backed, atomic writes, cross-process lock)                                                                                                       |
+| No ALFA monthly cap                                                                             | `apiMonthlyCapUsd` is `null` and no other value is accepted. Provider-side caps are classified as terminal (`api_cap_exhausted`), not retried                |
+| Bounded retries, backoff, cooldown, deduplication, per-task lock                                | Works                                                                                                                                                        |
+| No duplicate concurrent work / no double dispatch                                               | Works: one outstanding plan per task, `commitDispatch` succeeds once, identity re-checked at dispatch                                                        |
+| Active runs never switched or restarted                                                         | Works: planning is refused while a run is active; the router only acts at a settled-run boundary                                                             |
+| Context handoff                                                                                 | Works: bounded, redacted checkpoint plus a do-not-replay list; same config dir resumes in thread, different config dirs get a new thread from the checkpoint |
+| Return to subscription                                                                          | Works at the next run boundary, after a cooldown **and** verified recovery (`recoveryFromUsage`, or an optional free trial run on the subscription)          |
+| Shadow mode / readiness gate                                                                    | Works. Default `disabled`; `shadow` reports decisions and authorises nothing                                                                                 |
+| `verify` CLI                                                                                    | Works against a fake `claude`; not yet run against a real subscription login                                                                                 |
 
 ## Not done, or not verified
 
@@ -78,11 +78,20 @@ New development threads should be created with runtime mode `auto`. That is a pe
 ## Using it
 
 ```ts
-const router = new BillingRouter({ store, channel, policy, environmentId, instances, probeAuth, probeRecovery, clock });
+const router = new BillingRouter({
+  store,
+  channel,
+  policy,
+  environmentId,
+  instances,
+  probeAuth,
+  probeRecovery,
+  clock,
+});
 
 const plan = await router.planRun({ requestId, logicalTaskId, projectId, threadId, model });
 if (plan.status === "authorized") {
-  const go = await router.commitDispatch(plan.plan.planId);   // exactly one caller gets ok: true
+  const go = await router.commitDispatch(plan.plan.planId); // exactly one caller gets ok: true
   // run on plan.plan.provider; use plan.plan.handoff.prompt when present
   await router.settleRun({ logicalTaskId, runId: plan.plan.runId, outcome, failure, checkpoint });
 }
