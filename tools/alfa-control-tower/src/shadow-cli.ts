@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { parseBoardMapping, parseBoardSnapshot, isRecord } from "./board.ts";
-import { parseOwnershipFile, parseRunEvents } from "./shadow-input.ts";
+import { ENVIRONMENT_ID, parseOwnershipFile, parseRunEvents } from "./shadow-input.ts";
 import { buildShadowPreflight, toLoaded, type LoadedInput } from "./shadow-preflight.ts";
 
 const MAX_INPUT_BYTES = 2_000_000;
@@ -19,6 +19,8 @@ const USAGE = `Shadow preflight for the ALFA control tower. Reads local files, p
   --events PATH       run events file              (optional)
   --allow-repo R      repository in scope; required, there is no default scope
   --exclude-repo R    repository to leave alone, wins over --allow-repo
+  --environment ID    T3 environment id whose "Session link" entries may name a task's owner
+                      (without it no session link is read)
   --reveal            print real refs and ids (local use only; default output is sanitized)
 
 <home> is $ALFA_CONTROL_TOWER_HOME, else ~/.alfa-control-tower. Exit: 0 ready, 2 blocked, 1 bad usage.
@@ -93,6 +95,7 @@ export const runShadowCli = (
         events: { type: "string" },
         "allow-repo": { type: "string", multiple: true },
         "exclude-repo": { type: "string", multiple: true },
+        environment: { type: "string" },
         reveal: { type: "boolean" },
         help: { type: "boolean" },
       },
@@ -102,6 +105,10 @@ export const runShadowCli = (
     return 1;
   }
   const { values } = args;
+  if (values.environment !== undefined && !ENVIRONMENT_ID.test(values.environment)) {
+    io.err(`--environment must be a lowercase UUID\n\n${USAGE}`);
+    return 1;
+  }
   if (values.help === true) {
     io.out(USAGE);
     return 0;
@@ -133,6 +140,7 @@ export const runShadowCli = (
     allowedRepositories: values["allow-repo"] ?? [],
     excludedRepositories: values["exclude-repo"] ?? [],
     reveal: values.reveal === true,
+    environmentId: values.environment,
   });
   io.out(`${JSON.stringify(report, null, 2)}\n`);
   return report.shadowRunReady ? 0 : 2;

@@ -513,23 +513,37 @@ describe("planner: what can and cannot become a proposal", () => {
 
 describe("thread -> task ownership", () => {
   it("reads only the exact session-link form from the board", () => {
-    const { owners, blockers } = ownersFromSessionLinks(snapshotOf().items);
+    const { owners, blockers } = ownersFromSessionLinks(snapshotOf().items, ENVIRONMENT);
     assert.deepEqual(blockers, []);
     assert.equal(owners.get(THREAD_A)?.contentNodeId, contentNode(item(1)));
     assert.equal(owners.get(THREAD_A)?.source, "board_session_link");
-    const loose = ownersFromSessionLinks([
-      { ...snapshotOf().items[0]!, values: { "Session link": "see thread-synthetic-a" } },
-    ]);
+    const loose = ownersFromSessionLinks(
+      [{ ...snapshotOf().items[0]!, values: { "Session link": "see thread-synthetic-a" } }],
+      ENVIRONMENT,
+    );
     assert.equal(loose.owners.size, 0);
+  });
+
+  it("reads no session link unless it names the expected environment", () => {
+    const items = snapshotOf().items;
+    const none = ownersFromSessionLinks(items, undefined);
+    assert.equal(none.owners.size, 0);
+    assert.deepEqual(none.notes, ["session_links_ignored_no_environment_given"]);
+    const foreign = ownersFromSessionLinks(items, "11111111-1111-4111-8111-111111111111");
+    assert.equal(foreign.owners.size, 0);
+    assert.deepEqual(foreign.notes, ["session_link_ignored_other_environment"]);
   });
 
   it("blocks when one thread is claimed by two tasks, or two sources disagree", () => {
     const link = `t3-thread://v2/${ENVIRONMENT}/${THREAD_A}`;
     const base = snapshotOf().items[0]!;
-    const twice = ownersFromSessionLinks([
-      { ...base, values: { "Session link": link } },
-      { ...base, contentNodeId: "I_syntheticOther0001", values: { "Session link": link } },
-    ]);
+    const twice = ownersFromSessionLinks(
+      [
+        { ...base, values: { "Session link": link } },
+        { ...base, contentNodeId: "I_syntheticOther0001", values: { "Session link": link } },
+      ],
+      ENVIRONMENT,
+    );
     assert.deepEqual(codes(twice.blockers), ["thread_owned_by_two_items"]);
     const merged = mergeOwners(new Map([[THREAD_A, owner(1)]]), new Map([[THREAD_A, owner(2)]]));
     assert.deepEqual(codes(merged.blockers), ["thread_owner_sources_disagree"]);
@@ -611,6 +625,8 @@ describe("shadow CLI", () => {
     write(dir, "snapshot.json", makeSnapshotRaw(), true),
     "--allow-repo",
     REPO,
+    "--environment",
+    ENVIRONMENT,
     ...extra,
   ];
 
@@ -647,6 +663,45 @@ describe("shadow CLI", () => {
         assert.equal(result.out.includes(leaked), false, `leaked ${leaked}`);
       }
       assert.equal((report.proposals as Array<unknown>).length, 1);
+    }));
+
+  it("reads no session link without --environment, and rejects a malformed one", () =>
+    withDir((dir) => {
+      const args = baseArgs(dir).slice(0, -2);
+      const result = run(args);
+      assert.equal(result.code, 0, result.out);
+      assert.deepEqual((result.report.inputs as { ownership: unknown }).ownership, {
+        provenance: "absent",
+        entriesFromBoardSessionLinks: 0,
+        entriesFromLocalFile: 0,
+      });
+      assert.ok(
+        (result.report.notes as Array<string>).includes(
+          "session_links_ignored_no_environment_given",
+        ),
+      );
+      assert.equal(run([...args, "--environment", "not-a-uuid"]).code, 1);
+    }));
+
+  it("never echoes a raw node id from a malformed input in sanitized output", () =>
+    withDir((dir) => {
+      const snapshot = makeSnapshotRaw();
+      const nodes = snapshot.data.user.projectV2.items.nodes;
+      delete (nodes[0]!.content as { number?: number }).number;
+      const mapping = makeMappingRaw();
+      mapping.items[1]!.repository = "not a repo";
+      const result = run([
+        "--mapping",
+        write(dir, "m.json", mapping),
+        "--snapshot",
+        write(dir, "s.json", snapshot),
+        "--allow-repo",
+        REPO,
+      ]);
+      assert.equal(result.code, 2);
+      for (const leaked of ["PVTI_", "I_synthetic", "not a repo", "PVT_synthetic"]) {
+        assert.equal(result.out.includes(leaked), false, `leaked ${leaked}`);
+      }
     }));
 
   it("shows real refs and ids only on request", () =>

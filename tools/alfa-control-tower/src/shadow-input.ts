@@ -24,7 +24,8 @@ export interface Finding {
 const THREAD_ID = /^[A-Za-z0-9:_.-]{1,200}$/;
 const NODE_ID = /^(?:I|PR)_[A-Za-z0-9_-]{8,}$/;
 const EVENT_ID = /^[A-Za-z0-9:_.-]{1,128}$/;
-const SESSION_LINK = /t3-thread:\/\/v2\/[0-9a-f-]{36}\/([A-Za-z0-9:_.-]{1,200})/gu;
+const SESSION_LINK = /t3-thread:\/\/v2\/([0-9a-f-]{36})\/([A-Za-z0-9:_.-]{1,200})/gu;
+export const ENVIRONMENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const RUN_STATES: ReadonlyArray<string> = ["pending", "blocked", "completed", "failed"];
 
 const onlyKeys = (value: Readonly<Record<string, unknown>>, allowed: ReadonlyArray<string>) =>
@@ -40,7 +41,7 @@ export const parseRunEvents = (
   if (!onlyKeys(raw, ["version", "synthetic", "events"])) errors.push("events:unknown_keys");
   const events: Array<RunEvent> = [];
   const ids = new Set<string>();
-  for (const event of raw.events) {
+  for (const [index, event] of raw.events.entries()) {
     if (
       !isRecord(event) ||
       !onlyKeys(event, ["id", "threadId", "runState", "occurredAt", "headSha"])
@@ -61,11 +62,11 @@ export const parseRunEvents = (
       Number.isNaN(Date.parse(occurredAt)) ||
       (headSha !== undefined && typeof headSha !== "string")
     ) {
-      errors.push(`event:invalid:${typeof id === "string" ? id : "?"}`);
+      errors.push(`event:invalid:#${index}`);
       continue;
     }
     if (ids.has(id)) {
-      errors.push(`event:duplicate_id:${id}`);
+      errors.push(`event:duplicate_id:#${index}`);
       continue;
     }
     ids.add(id);
@@ -125,17 +126,30 @@ export const parseOwnershipFile = (
 
 /**
  * The board's own "Session link" text names the thread that owns a task. A link that is not in the
- * exact `t3-thread://v2/<environment>/<thread>` form is not read, never guessed at.
+ * exact `t3-thread://v2/<environment>/<thread>` form is not read, never guessed at. Only links for
+ * the expected environment count: with none given, or for another environment, a link is ignored.
  */
-export const ownersFromSessionLinks = (items: ReadonlyArray<BoardItem>) => {
+export const ownersFromSessionLinks = (
+  items: ReadonlyArray<BoardItem>,
+  environmentId: string | undefined,
+) => {
   const owners = new Map<string, ThreadOwner>();
   const blockers: Array<Finding> = [];
+  const notes = new Set<string>();
   for (const item of items) {
     const link = item.values["Session link"];
     if (!isText(link)) continue;
     for (const match of link.matchAll(SESSION_LINK)) {
-      const threadId = match[1];
+      const [, environment, threadId] = match;
       if (threadId === undefined) continue;
+      if (environmentId === undefined) {
+        notes.add("session_links_ignored_no_environment_given");
+        continue;
+      }
+      if (environment !== environmentId) {
+        notes.add("session_link_ignored_other_environment");
+        continue;
+      }
       const existing = owners.get(threadId);
       if (existing !== undefined && existing.contentNodeId !== item.contentNodeId) {
         blockers.push({ code: "thread_owned_by_two_items", subject: threadId });
@@ -144,7 +158,7 @@ export const ownersFromSessionLinks = (items: ReadonlyArray<BoardItem>) => {
       }
     }
   }
-  return { owners, blockers };
+  return { owners, blockers, notes: [...notes] };
 };
 
 /** Both sources must agree; a thread two sources assign to different tasks is a blocker, not a pick. */

@@ -21,6 +21,7 @@ export interface WebhookAck {
 }
 
 const MIN_SECRET_LENGTH = 16;
+const ACK_CLOCK_SKEW_MS = 5 * 60 * 1000;
 
 const hmacHex = (secret: string, payload: string) =>
   crypto.createHmac("sha256", secret).update(payload).digest("hex");
@@ -31,8 +32,19 @@ const equalConstantTime = (left: string, right: string) => {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 };
 
+/** Key order must not matter, so the whole notification (kind, severity, detail and all) is hashed canonically. */
+const canonical = (value: unknown): string =>
+  Array.isArray(value)
+    ? `[${value.map(canonical).join(",")}]`
+    : typeof value === "object" && value !== null
+      ? `{${Object.entries(value)
+          .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+          .map(([key, inner]) => `${JSON.stringify(key)}:${canonical(inner)}`)
+          .join(",")}}`
+      : JSON.stringify(value);
+
 export const ackContentDigest = (notification: BillingNotification) =>
-  crypto.createHash("sha256").update(`${notification.id}|${notification.summary}`).digest("hex");
+  crypto.createHash("sha256").update(canonical(notification)).digest("hex");
 
 /** The exact bytes the destination signs. Fixed key order, so the signature does not depend on the sender's JSON. */
 export const ackSigningPayload = (ack: Omit<WebhookAck, "signature">) =>
@@ -132,6 +144,9 @@ export const makeSignedWebhookChannel = (input: {
       const ackedAt = Date.parse(ack.ackedAt);
       if (Number.isNaN(ackedAt) || Math.abs(now().getTime() - ackedAt) > maxAckSkewMs) {
         return { ok: false as const, reason: "ack_not_fresh" };
+      }
+      if (ackedAt < Date.parse(entry.receipt.deliveredAt) - ACK_CLOCK_SKEW_MS) {
+        return { ok: false as const, reason: "ack_before_delivery" };
       }
       if (ack.accepted !== true) return { ok: false as const, reason: "transport_rejected" };
       if (ack.delivered !== true) return { ok: false as const, reason: "not_delivered" };

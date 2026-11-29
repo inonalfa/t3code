@@ -82,7 +82,7 @@ A thrown error makes the monitor retry the report (at-least-once; the router mak
 
 ```sh
 cd tools/alfa-control-tower
-node src/shadow-cli.ts --allow-repo OWNER/REPO [--mapping P] [--snapshot P] [--ownership P] [--events P] [--exclude-repo R] [--reveal]
+node src/shadow-cli.ts --allow-repo OWNER/REPO [--mapping P] [--snapshot P] [--environment ENV_UUID] [--ownership P] [--events P] [--exclude-repo R] [--reveal]
 ```
 
 It reads local files, opens no socket, starts no process, writes nothing, and prints one JSON report: what is a synthetic fixture and what is operator-supplied (origin is not authenticated), blockers, drift, scope, notes, and the status changes it _would_ propose with field and option ids. Exit 0 ready, 2 blocked, 1 bad usage. Output is sanitized by default (`item-1`, `repo-1`); `--reveal` prints real refs and ids for local use.
@@ -96,7 +96,7 @@ Inputs, by default under `$ALFA_CONTROL_TOWER_HOME` or `~/.alfa-control-tower` (
   gh api graphql -F login=OWNER -F number=N -f query="$(cat board-snapshot.graphql)" > snapshot.json
   ```
 
-- `ownership.json` (optional): `{"version":1,"tasks":[{"threadId":"…","contentNodeId":"…"}]}`. The contract carries no per-task ownership, so a thread counts only if the board's own "Session link" names it in the exact `t3-thread://v2/<environment>/<thread>` form, or this file says so. A run event from any other thread is a blocker, never a guess.
+- `ownership.json` (optional): `{"version":1,"tasks":[{"threadId":"…","contentNodeId":"…"}]}`. The contract carries no per-task ownership, so a thread counts only if the board's own "Session link" names it in the exact `t3-thread://v2/<environment>/<thread>` form **for the environment given with `--environment`** (without the flag, or for another environment, no link is read), or this file says so. A run event from any other thread is a blocker, never a guess.
 - `events.json` (optional): `{"version":1,"events":[{"id","threadId","runState","occurredAt","headSha?"}]}`; unknown keys, including any free text, are refused.
 
 Rules that always hold: a finished, failed or blocked run never moves a task; **Done comes only from the source issue/PR** (closed as completed, or merged); a pending run moves only Todo → In Progress and never moves a task off Done; pull-request runs need a head SHA equal to the live head; any blocker withholds every proposal. Fixtures in `test/` are synthetic; mark any fixture `"synthetic": true`.

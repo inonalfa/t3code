@@ -102,6 +102,22 @@ describe("signed transport", () => {
     );
   });
 
+  it("binds an ack to the whole notification, not just its id and summary", async () => {
+    const channel = makeChannel();
+    const n = notification("n6");
+    const cheaper: BillingNotification = { ...n, detail: { estimatedCostUsd: 1 } };
+    const dearer: BillingNotification = { ...n, detail: { estimatedCostUsd: 500 } };
+    await channel.deliver(cheaper);
+    await assert.rejects(() => channel.deliver(dearer), /reused_with_different_content/);
+    assert.notEqual(ackContentDigest(cheaper), ackContentDigest(dearer));
+    assert.notEqual(ackContentDigest(n), ackContentDigest({ ...n, severity: "alert" }));
+    const reordered: BillingNotification = { ...cheaper, detail: { estimatedCostUsd: 1 } };
+    assert.equal(ackContentDigest(cheaper), ackContentDigest(reordered));
+    assert.equal(channel.verifyAck(signedAck(dearer)).ok, false);
+    assert.deepEqual(channel.verifyAck(signedAck(cheaper)), { ok: true });
+    assert.equal(await channel.verify(dearer, await channel.deliver(cheaper)), false);
+  });
+
   it("rejects forged, mismatched, stale, partial and wrongly typed acks", async () => {
     const channel = makeChannel();
     const n = notification("n5");
@@ -119,6 +135,18 @@ describe("signed transport", () => {
     );
     assert.equal(reason(signedAck(n, { ackedAt: "2025-01-01T00:00:00.000Z" })), "ack_not_fresh");
     assert.equal(reason(signedAck(n, { ackedAt: "not a time" })), "ack_not_fresh");
+    // fresh against the clock but an hour before the notice was accepted
+    const late = makeSignedWebhookChannel({
+      secret: SECRET,
+      endpoint: ENDPOINT,
+      enabled: true,
+      now: () => new Date(T0.getTime() + 60 * 60 * 1000),
+    });
+    await late.deliver(n);
+    assert.deepEqual(late.verifyAck(signedAck(n, { ackedAt: T0.toISOString() })), {
+      ok: false,
+      reason: "ack_before_delivery",
+    });
     assert.equal(reason(signedAck(n, { accepted: false })), "transport_rejected");
     assert.equal(reason(signedAck(n, { delivered: false })), "not_delivered");
     assert.equal(reason(signedAck(n, { humanAcknowledged: false })), "not_human_acknowledged");

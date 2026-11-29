@@ -153,14 +153,18 @@ export const parseBoardMapping = (raw: unknown): Parsed<BoardMapping> => {
   if (!Array.isArray(raw.items)) {
     errors.push("mapping:items_missing");
   } else {
-    for (const item of raw.items) {
+    for (const [index, item] of raw.items.entries()) {
       if (!isRecord(item)) {
         errors.push("item:malformed");
         continue;
       }
       const contentType = parseContentType(item.contentType);
       const number = item.number;
-      const where = `item:${String(item.repository)}#${String(number)}`;
+      // Only a well-formed ref is named; anything else is reported by position so no raw value is echoed.
+      const where =
+        REPOSITORY.test(String(item.repository)) && Number.isInteger(number)
+          ? `item:${String(item.repository)}#${String(number)}`
+          : `item:#${index}`;
       if (
         contentType === undefined ||
         !isText(item.projectItemId) ||
@@ -304,7 +308,7 @@ export const parseBoardSnapshot = (raw: unknown): Parsed<BoardSnapshot> => {
       typeof content.number !== "number" ||
       state === undefined
     ) {
-      errors.push(`snapshot:item_malformed:${String(node.id)}`);
+      errors.push("snapshot:item_malformed");
       continue;
     }
     const values: Record<string, string> = {};

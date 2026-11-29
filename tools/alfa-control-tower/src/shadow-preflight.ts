@@ -36,6 +36,8 @@ export interface PreflightInput {
   readonly excludedRepositories: ReadonlyArray<string>;
   /** Print real refs and ids. Off by default, so output can be shared. */
   readonly reveal: boolean;
+  /** The T3 environment whose session links may name a task's owner. Without it none is read. */
+  readonly environmentId?: string | undefined;
 }
 
 /**
@@ -52,6 +54,7 @@ const ACTIVE_MODE_BLOCKERS = [
 ] as const;
 
 const REF = /[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#\d+/gu;
+const RAW_NODE_ID = /\b(?:PVT[A-Z]*|I|PR)_[A-Za-z0-9_-]{8,}\b/gu;
 const IS_REF = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#\d+$/u;
 
 /** Stable, order-based stand-ins (item-1, ref-2) so shared output names nothing private. */
@@ -70,7 +73,10 @@ const makeAliases = (reveal: boolean) => {
   };
   return {
     alias,
-    text: (value: string) => (reveal ? value : value.replaceAll(REF, (ref) => alias("item", ref))),
+    text: (value: string) =>
+      reveal
+        ? value
+        : value.replaceAll(REF, (ref) => alias("item", ref)).replaceAll(RAW_NODE_ID, "id-redacted"),
     finding: (finding: Finding) =>
       finding.subject === undefined
         ? finding.code
@@ -117,10 +123,11 @@ export const buildShadowPreflight = (input: PreflightInput) => {
     for (const text of comparison.blockers) blockers.push(aliases.text(text));
     for (const text of comparison.drift) drift.push(aliases.text(text));
 
-    const fromBoard = ownersFromSessionLinks(snapshot.items);
+    const fromBoard = ownersFromSessionLinks(snapshot.items, input.environmentId);
     const fromFile = input.ownership.status === "loaded" ? input.ownership.value.owners : new Map();
     const merged = mergeOwners(fromBoard.owners, fromFile);
     ownerSources = { boardSessionLinks: fromBoard.owners.size, localFile: fromFile.size };
+    for (const note of fromBoard.notes) notes.push(note);
     for (const finding of [...fromBoard.blockers, ...merged.blockers]) {
       blockers.push(aliases.finding(finding));
     }
