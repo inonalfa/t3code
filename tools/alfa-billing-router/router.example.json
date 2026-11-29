@@ -1,0 +1,19 @@
+{
+  "environmentId": "replace-with-your-t3-environment-id",
+  "stateDir": "C:\\Users\\YOU\\.alfa\\billing-router\\state",
+  "notificationsFile": "C:\\Users\\YOU\\.alfa\\billing-router\\notifications.jsonl",
+  "claudeCommand": ["claude"],
+  "subscription": {
+    "instanceId": "replace-with-the-subscription-instance-id",
+    "configDir": "C:\\Users\\YOU\\.claude_subscription",
+    "env": { "ANTHROPIC_API_KEY": "" }
+  },
+  "api": {
+    "instanceId": "claudeAgent",
+    "configDir": "C:\\Users\\YOU\\.claude"
+  },
+  "policy": {
+    "mode": "disabled",
+    "apiMonthlyCapUsd": null
+  }
+}
