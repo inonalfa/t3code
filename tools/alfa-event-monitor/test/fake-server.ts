@@ -54,6 +54,8 @@ export class FakeT3 {
   /** Caps a thread-list page below what the tool asked for. */
   listLimit: number | null = null;
   redirectModes: Array<string | undefined> = [];
+  /** The bearer token this server accepts; a test that signs in through FakeOAuth sets the issued one. */
+  credential = TOKEN;
 
   #epoch = "e1";
   #seq = 0;
@@ -281,7 +283,7 @@ export class FakeT3 {
     this.redirectModes.push(init?.redirect);
     if (String(input) !== URL_) return new Response("wrong origin", { status: 404 });
     if (this.forceStatus !== null) return new Response("", { status: this.forceStatus });
-    if (this.rejectCredential || headers.authorization !== `Bearer ${TOKEN}`) {
+    if (this.rejectCredential || headers.authorization !== `Bearer ${this.credential}`) {
       return new Response('{"error":"invalid_mcp_credential"}', { status: 401 });
     }
     const result =

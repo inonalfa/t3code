@@ -99,35 +99,64 @@ confirm it on first contact (see the checklist below).
 
 ## Configuration
 
-| Variable                                     | Required | Default                                                           |
-| -------------------------------------------- | -------- | ----------------------------------------------------------------- |
-| `T3_MONITOR_MCP_URL`                         | yes      | — `https://<environment-address>/mcp`                             |
-| `T3_MONITOR_TOKEN_FILE` / `T3_MONITOR_TOKEN` | one      | — (file preferred)                                                |
-| `T3_MONITOR_PROJECT_IDS`                     | yes      | — comma-separated, no default scope                               |
-| `T3_MONITOR_ENVIRONMENT_ID`                  | yes      | — a label; keys dedupe and state                                  |
-| `T3_MONITOR_EXCLUDE_THREAD_IDS`              | no       | none                                                              |
-| `T3_MONITOR_STATE_FILE`                      | no       | `./.alfa-event-monitor/state.json`                                |
-| `T3_MONITOR_NOTIFY_FILE`                     | no       | `notifications.jsonl` beside the state file; `-` writes to stdout |
-| `T3_MONITOR_RECONCILE_MS`                    | no       | 300000 (min 30000)                                                |
-| `T3_MONITOR_MIN_POLL_MS` / `MAX_POLL_MS`     | no       | 5000 / 120000 (the server's `nextPollMs` hint is clamped to this) |
-| `T3_MONITOR_DEGRADED_AFTER`                  | no       | 5 consecutive failures                                            |
+| Variable                                     | Required | Default                                                                          |
+| -------------------------------------------- | -------- | -------------------------------------------------------------------------------- |
+| `T3_MONITOR_MCP_URL`                         | yes      | — `https://<environment-address>/mcp`                                            |
+| `T3_MONITOR_CREDENTIAL_FILE`                 | one of   | `<monitor home>/credential.json` from `auth-cli login` (preferred)               |
+| `T3_MONITOR_TOKEN_FILE` / `T3_MONITOR_TOKEN` | one of   | — a token you manage yourself                                                    |
+| `T3_MONITOR_PROJECT_IDS`                     | yes      | — comma-separated, no default scope                                              |
+| `T3_MONITOR_ENVIRONMENT_ID`                  | yes      | — keys dedupe and state; use the environment UUID (see the control tower README) |
+| `T3_MONITOR_EXCLUDE_THREAD_IDS`              | no       | none                                                                             |
+| `T3_MONITOR_STATE_FILE`                      | no       | `./.alfa-event-monitor/state.json`                                               |
+| `T3_MONITOR_NOTIFY_FILE`                     | no       | `notifications.jsonl` beside the state file; `-` writes to stdout                |
+| `T3_MONITOR_RECONCILE_MS`                    | no       | 300000 (min 30000)                                                               |
+| `T3_MONITOR_MIN_POLL_MS` / `MAX_POLL_MS`     | no       | 5000 / 120000 (the server's `nextPollMs` hint is clamped to this)                |
+| `T3_MONITOR_DEGRADED_AFTER`                  | no       | 5 consecutive failures                                                           |
 
 One monitor instance watches one environment (the server whose `/mcp` it polls). For another
 machine, run another instance with its own state file and `T3_MONITOR_ENVIRONMENT_ID`.
 
 ## Getting a read-only credential (needs a person)
 
-The monitor does not obtain credentials. A person must:
+`src/auth-cli.ts` runs T3's MCP sign-in as the server implements it (read from
+[`McpOAuth.ts`](../../apps/server/src/auth/McpOAuth.ts)): metadata discovery, dynamic client
+registration, authorization code with PKCE S256, an `iss` check on the redirect, and a token
+exchange. **It never approves anything.** The person opens the printed URL in T3 Code and approves.
 
-1. Open **Settings → Sharing & access** in T3 Code and approve an MCP sign-in as **Read only**.
-2. Put the resulting bearer token in a file readable only by the monitor's user and set
-   `T3_MONITOR_TOKEN_FILE`.
-3. Choose the project ids to watch.
+```sh
+node src/auth-cli.ts discover --mcp-url https://HOST/mcp   # two public GETs; registers nothing
+node src/auth-cli.ts login    --mcp-url https://HOST/mcp   # prints a URL; you approve "Read only"
+node src/auth-cli.ts status   --mcp-url https://HOST/mcp   # usable? days left? never prints the token
+node src/auth-cli.ts logout   --mcp-url https://HOST/mcp   # revokes at the server, deletes the file
+```
 
-Open decision: this repo documents the interactive OAuth approval (PKCE), but no non-interactive
-way to hand its token to a script. `t3 auth session issue` exists, but it mints a general
-environment client session with broader scopes than "Read only", so it is not recommended here and
-was not run. A small PKCE helper run by the owner is the likely answer; it is not part of this MVP.
+What it enforces:
+
+- The server picks the token's scope from what the person approved; the client cannot ask for less.
+  A token whose scope is anything but exactly `orchestration:read` (or that carries a refresh token) is
+  refused, **revoked at the server when it offers revocation**, and never stored.
+- Discovery is refused unless the issuer, resource and every endpoint share the MCP URL's origin, PKCE
+  S256 is offered, the redirect carries `iss`, and the read-only scope is on offer.
+- `software_id` is never sent (the server reserves it for linking another T3 environment).
+- The redirect is received by one single-use listener on `127.0.0.1` (random port), open only while
+  `login` runs. It checks `state` (constant time), `iss` and the Host header before it believes a code
+  or a denial, and reflects nothing back. The authorization code lives 60 seconds on the server.
+- The credential file holds the token, its resource and expiry. It is created empty and locked
+  **before** the token is written: mode 0600 in a 0700 directory on POSIX, and on Windows a protected
+  ACL with one grant to your account (`icacls`, called by absolute path). Every read re-checks the
+  protection, the exact scope, the resource and expiry, and refuses otherwise. It is refused inside any
+  git worktree. A monitor that cannot read it halts with an auth alert instead of retrying.
+- Tokens last about 30 days and cannot be refreshed; renewal is a person approving again.
+
+Set `T3_MONITOR_CREDENTIAL_FILE` (default `<monitor home>/credential.json`, where the monitor home is
+`$ALFA_EVENT_MONITOR_HOME` or `~/.alfa-event-monitor`) and the monitor uses it. Keep
+`T3_MONITOR_STATE_FILE` and `T3_MONITOR_NOTIFY_FILE` in the same directory: a directory this tool
+created is user-only on Windows, so those files inherit that. `T3_MONITOR_TOKEN_FILE` and
+`T3_MONITOR_TOKEN` still work for a token you manage yourself, without these checks.
+
+Not verified against a live server: this was built from the server source and exercised against a
+synthetic server only. Run `discover` once against your install; it is read-only and tells you whether the
+real server matches.
 
 ### First-contact checklist
 

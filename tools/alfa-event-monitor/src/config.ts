@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
+import { readCredential } from "./credential-store.ts";
 import type { MonitorConfig } from "./monitor.ts";
 
 export interface CliConfig {
@@ -48,12 +49,25 @@ export const assertSafeMcpUrl = (value: string): URL => {
   return url;
 };
 
-export const readToken = (env: Env): string => {
+/**
+ * A credential written by `auth-cli login` is preferred: it is checked on every read for private
+ * permissions, the exact read-only scope, this server's resource and expiry. A bare token file or
+ * variable still works for a person who manages one themselves.
+ */
+export const readToken = (env: Env, now: Date = new Date()): string => {
+  const credentialFile = env.T3_MONITOR_CREDENTIAL_FILE;
+  if (credentialFile !== undefined && credentialFile !== "") {
+    const url = assertSafeMcpUrl(env.T3_MONITOR_MCP_URL ?? "");
+    return readCredential(credentialFile, { resource: `${url.origin}/mcp`, now }).accessToken;
+  }
   const file = env.T3_MONITOR_TOKEN_FILE;
   const token =
     file !== undefined && file !== "" ? fs.readFileSync(file, "utf8") : env.T3_MONITOR_TOKEN;
   const trimmed = token?.trim() ?? "";
-  if (trimmed === "") throw new Error("Set T3_MONITOR_TOKEN_FILE (preferred) or T3_MONITOR_TOKEN");
+  if (trimmed === "")
+    throw new Error(
+      "Set T3_MONITOR_CREDENTIAL_FILE (from auth-cli login), or T3_MONITOR_TOKEN_FILE, or T3_MONITOR_TOKEN",
+    );
   return trimmed;
 };
 

@@ -43,13 +43,17 @@ export const buildMcpAuthorizationUrl = (input: {
   readonly redirectUri: string;
   readonly state: string;
   readonly codeChallenge: string;
+  /** From discovery; must share the issuer origin. Defaults to the path the server serves today. */
+  readonly authorizationEndpoint?: string;
 }) => {
   if (input.clientId.trim() === "") throw new Error("clientId is required");
   if (input.state.trim() === "") throw new Error("state is required");
   if (!CODE_CHALLENGE.test(input.codeChallenge)) throw new Error("codeChallenge must be S256");
   assertRedirectUri(input.redirectUri);
   const issuer = new URL(input.issuerUrl);
-  const endpoint = new URL("/oauth/mcp/authorize", issuer.origin);
+  const endpoint = new URL(input.authorizationEndpoint ?? "/oauth/mcp/authorize", issuer.origin);
+  if (endpoint.origin !== issuer.origin)
+    throw new Error("authorization endpoint must share the issuer origin");
   endpoint.searchParams.set("response_type", "code");
   endpoint.searchParams.set("client_id", input.clientId);
   endpoint.searchParams.set("redirect_uri", input.redirectUri);
