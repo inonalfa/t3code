@@ -272,7 +272,13 @@ export class ControlTower {
     if (Date.parse(e.occurredAt) < Date.parse(run.intentAt) - 60_000) {
       return { status: "ignored", reason: "older_than_the_launch" };
     }
-    if (e.kind === "waiting_for_input" || e.kind === "pending_subagents") {
+    if (
+      e.kind === "waiting_for_input" ||
+      e.kind === "pending_subagents" ||
+      e.kind === "waiting_on_background" ||
+      e.kind === "waiting_unclassified" ||
+      e.kind === "waiting_ended"
+    ) {
       return { status: "ignored", reason: "not_a_run_boundary" };
     }
     const outcome =

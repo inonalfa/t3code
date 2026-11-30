@@ -150,7 +150,8 @@ const runShadow = (home: string, eventsFile: string) => {
       "--environment",
       ENVIRONMENT,
     ],
-    {},
+    // This run's own directory, never the real home, for the defaults the CLI would otherwise read.
+    { ALFA_CONTROL_TOWER_HOME: home },
     { out: (t) => (out += t), err: () => undefined },
   );
   return { code, out, report: JSON.parse(out) as Record<string, any> };

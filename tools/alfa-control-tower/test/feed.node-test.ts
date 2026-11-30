@@ -82,10 +82,23 @@ describe("run-event feed: admission and mapping", () => {
       ["recovered", "completed"],
       ["pending_subagents", "pending"],
       ["waiting_for_input", "blocked"],
+      ["waiting_on_background", "pending"],
+      ["waiting_ended", "pending"],
       ["turn_interrupted", "blocked"],
       ["turn_cancelled", "blocked"],
     ] as const;
-    append(paths.source, ...kinds.map(([kind]) => note({ kind })));
+    // Only an explicit request may block and only an answered one may resume; a bare "waiting" is neither.
+    const detailFor: Record<string, unknown> = {
+      waiting_for_input: { requestBasis: "pending_request_count", pendingRequests: 1 },
+      waiting_on_background: { basis: "background_tasks", pendingRequests: 0 },
+      waiting_ended: { resolution: "resolved" },
+    };
+    append(
+      paths.source,
+      ...kinds.map(([kind]) =>
+        note({ kind, ...(kind in detailFor ? { detail: detailFor[kind] } : {}) }),
+      ),
+    );
     const result = runFeedOnce(options(paths));
     assert.equal(result.ready, true);
     const out = events(paths);
@@ -218,9 +231,9 @@ describe("run-event feed: cursor, dedupe, restart, gaps", () => {
   it("sets aside a corrupt or tampered cursor and rebuilds from the log", () => {
     for (const damage of [
       "{not json",
-      JSON.stringify({ version: 1, offset: -5 }),
+      JSON.stringify({ version: 2, offset: -5 }),
       JSON.stringify({
-        version: 1,
+        version: 2,
         offset: 0,
         anchor: null,
         seen: [],
@@ -370,9 +383,11 @@ describe("run-event feed CLI", () => {
   const run = (args: Array<string>, env: Record<string, string> = {}) => {
     let out = "";
     let err = "";
+    // Never the real homes: a default path would read or write a person's own files.
+    const hermetic = scratch().dir;
     const code = runFeedCli(
       args,
-      env,
+      { ALFA_CONTROL_TOWER_HOME: hermetic, ALFA_EVENT_MONITOR_HOME: hermetic, ...env },
       { out: (t) => (out += t), err: (t) => (err += t) },
       () => NOW,
     );

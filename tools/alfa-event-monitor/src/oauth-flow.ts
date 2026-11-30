@@ -513,6 +513,8 @@ export interface LoginDeps extends Http {
 export interface LoginResult extends IssuedToken {
   readonly issuer: string;
   readonly resource: string;
+  /** For ending a token this one replaces. Null when the server offers none. */
+  readonly revocationEndpoint: string | null;
 }
 
 export const runLogin = async (mcpUrl: string, deps: LoginDeps): Promise<LoginResult> => {
@@ -551,7 +553,12 @@ export const runLogin = async (mcpUrl: string, deps: LoginDeps): Promise<LoginRe
         deps,
       ),
     );
-    return { ...token, issuer: discovery.issuer, resource: discovery.resource };
+    return {
+      ...token,
+      issuer: discovery.issuer,
+      resource: discovery.resource,
+      revocationEndpoint: discovery.revocationEndpoint,
+    };
   } finally {
     await listener.close();
   }

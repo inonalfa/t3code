@@ -8,6 +8,7 @@ import { parseArgs } from "node:util";
 import {
   assertPrivateFile,
   defaultMonitorHome,
+  ensurePrivateDirectory,
   realOps,
   writePrivateFile,
   type PrivateFileOps,
@@ -17,6 +18,7 @@ import {
   ingestLines,
   parseFeedState,
   scopeFrom,
+  scopeKeyOf,
   toEventsFile,
   type FeedState,
   type IngestReport,
@@ -26,6 +28,7 @@ import { ENVIRONMENT_ID } from "./shadow-input.ts";
 const READ_BYTES = 1024 * 1024;
 const MAX_ROUNDS = 64;
 const MAX_ANCHOR_BYTES = 4096;
+const TAIL_BYTES = 256;
 const MAX_STATE_BYTES = 8 * 1024 * 1024;
 
 const USAGE = `Run-event feed for the ALFA control tower Shadow preflight.
@@ -100,20 +103,74 @@ const anchorOf = (fd: number, size: number): string | null => {
     : crypto.createHash("sha256").update(buffer.subarray(0, end)).digest("hex").slice(0, 32);
 };
 
-const loadState = (file: string, ops: PrivateFileOps, now: Date) => {
-  if (!fs.existsSync(file)) return { state: emptyFeedState(), note: null };
+/** The bytes just before the cursor. If they change, the log was rewritten under the cursor. */
+const tailOf = (fd: number, offset: number): string | null => {
+  if (offset <= 0) return null;
+  const length = Math.min(offset, TAIL_BYTES);
+  const buffer = Buffer.alloc(length);
+  fs.readSync(fd, buffer, 0, length, offset - length);
+  return crypto.createHash("sha256").update(buffer).digest("hex").slice(0, 32);
+};
+
+const loadState = (file: string, ops: PrivateFileOps, now: Date, scopeKey: string) => {
+  const fresh = { ...emptyFeedState(), scopeKey };
+  if (!fs.existsSync(file)) return { state: fresh, note: null };
   try {
     const stat = assertPrivateFile(file, ops);
     if (stat.size > MAX_STATE_BYTES) throw new Error("too large");
-    const parsed = parseFeedState(JSON.parse(fs.readFileSync(file, "utf8")));
+    const raw: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (typeof raw === "object" && raw !== null && (raw as { version?: unknown }).version === 1) {
+      // Written under rules that kept a bare "waiting" as a blocked run. Nothing in it says which
+      // events those were, so it is set aside and rebuilt from the log under the current rules.
+      fs.renameSync(file, `${file}.v1-${now.getTime()}`);
+      return { state: fresh, note: "feed_state_rebuilt_for_updated_rules" };
+    }
+    const parsed = parseFeedState(raw);
     if (parsed === undefined) throw new Error("invalid");
+    if (parsed.scopeKey !== scopeKey) {
+      // Narrowed scope would keep events it no longer allows; widened scope would miss ones already
+      // skipped as out of scope. Either way the log is the record: rebuild from it.
+      return { state: fresh, note: "scope_changed_rebuilt_from_log" };
+    }
     return { state: parsed, note: null };
   } catch {
     // The log is the record and ids are deterministic, so rebuilding from it is safe. The bad file is
     // set aside, never deleted or trusted.
     fs.renameSync(file, `${file}.corrupt-${now.getTime()}`);
-    return { state: emptyFeedState(), note: "feed_state_reset_from_corrupt_or_unsafe_file" };
+    return { state: fresh, note: "feed_state_reset_from_corrupt_or_unsafe_file" };
   }
+};
+
+/**
+ * One writer at a time: two overlapping runs would each rewrite the cursor from a stale copy. A lock
+ * left by a process that no longer exists is taken over; one held by a live process blocks.
+ */
+const takeLock = (stateFile: string, ops: PrivateFileOps): (() => void) | null => {
+  ensurePrivateDirectory(path.dirname(stateFile), ops);
+  const lock = `${stateFile}.lock`;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const fd = fs.openSync(lock, "wx", 0o600);
+      fs.writeSync(fd, String(process.pid));
+      fs.closeSync(fd);
+      return () => fs.rmSync(lock, { force: true });
+    } catch (error) {
+      if ((error as { code?: string }).code !== "EEXIST") throw error;
+      const holder = Number(fs.readFileSync(lock, "utf8").trim());
+      let alive = false;
+      if (Number.isInteger(holder) && holder > 0) {
+        try {
+          process.kill(holder, 0);
+          alive = true;
+        } catch (killError) {
+          alive = (killError as { code?: string }).code === "EPERM";
+        }
+      }
+      if (alive) return null;
+      fs.rmSync(lock, { force: true });
+    }
+  }
+  return null;
 };
 
 export interface FeedOptions {
@@ -128,6 +185,19 @@ export interface FeedOptions {
 }
 
 export const runFeedOnce = (options: FeedOptions) => {
+  const release = takeLock(options.paths.state, options.ops ?? realOps);
+  if (release === null) {
+    const none = emptyFeedState();
+    return finish(none, emptyReport(none), [], ["feed_already_running"], false, options);
+  }
+  try {
+    return runFeedLocked(options);
+  } finally {
+    release();
+  }
+};
+
+const runFeedLocked = (options: FeedOptions) => {
   const ops = options.ops ?? realOps;
   const { paths, now } = options;
   const scope = scopeFrom({
@@ -153,7 +223,8 @@ export const runFeedOnce = (options: FeedOptions) => {
     return finish(emptyFeedState(), emptyReport(emptyFeedState()), notes, blockers, false, options);
   }
 
-  const loaded = loadState(paths.state, ops, now);
+  const scopeKey = scopeKeyOf(scope);
+  const loaded = loadState(paths.state, ops, now, scopeKey);
   if (loaded.note !== null) notes.push(loaded.note);
   let state = loaded.state;
   let report = emptyReport(state);
@@ -169,6 +240,10 @@ export const runFeedOnce = (options: FeedOptions) => {
     } else if (size < offset) {
       offset = 0;
       notes.push("notification_log_shrank_reread_from_start");
+    } else if (offset > 0 && state.tailAnchor !== null && tailOf(fd, offset) !== state.tailAnchor) {
+      // Same first line and not shorter, yet the bytes before the cursor differ: truncated and refilled.
+      offset = 0;
+      notes.push("notification_log_rewritten_before_cursor_reread_from_start");
     }
     // Released and expired held events are applied once even when the log has nothing new.
     ({ state, report } = (() => {
@@ -200,7 +275,7 @@ export const runFeedOnce = (options: FeedOptions) => {
       offset += lastNewline + 1;
       if (read < READ_BYTES) break;
     }
-    state = { ...state, offset, anchor: anchor ?? state.anchor };
+    state = { ...state, offset, anchor: anchor ?? state.anchor, tailAnchor: tailOf(fd, offset) };
   } finally {
     fs.closeSync(fd);
   }

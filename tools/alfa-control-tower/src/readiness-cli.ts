@@ -68,17 +68,23 @@ export interface ReadinessInput {
   readonly events: string;
   readonly maxAgeMin: number;
   readonly now: Date;
+  /** A bare token in this shell's environment, which the monitor accepts without any of the credential checks. */
+  readonly bareTokenConfigured?: boolean;
 }
 
 export const buildReadiness = (input: ReadinessInput) => {
   const blockers: Array<string> = [];
-  const notes: Array<string> = [];
+  const notes: Array<string> = [
+    "run_events_carry_no_head_sha_pull_request_items_stay_blocked",
+    "readiness_cannot_see_which_token_the_monitor_process_used",
+  ];
   const { now } = input;
 
   const credential = credentialStatus(input.credentialFile, {
     resource: `${new URL(input.mcpUrl).origin}/mcp`,
     now,
   });
+  if (input.bareTokenConfigured === true) blockers.push("unchecked_token_source_configured");
   if (credential.state !== "usable") blockers.push(`credential_${credential.state}`);
   else if ((credential.daysLeft ?? 0) < 3) notes.push("credential_expires_within_3_days");
 
@@ -124,7 +130,12 @@ export const buildReadiness = (input: ReadinessInput) => {
   let feed: Record<string, unknown> = { state: feedRaw.status };
   if (feedRaw.status === "ok") {
     const parsed = parseFeedState(feedRaw.value);
-    if (parsed === undefined) {
+    const outdated =
+      isRecord(feedRaw.value) && (feedRaw.value as { version?: unknown }).version === 1;
+    if (outdated) {
+      feed = { state: "outdated" };
+      blockers.push("feed_state_outdated_rerun_the_feed");
+    } else if (parsed === undefined) {
       feed = { state: "unreadable" };
       blockers.push("feed_state_unreadable");
     } else {
@@ -244,6 +255,8 @@ export const runReadinessCli = (
     events: path.resolve(values.events ?? path.join(home, "events.json")),
     maxAgeMin,
     now: now(),
+    bareTokenConfigured:
+      (env.T3_MONITOR_TOKEN ?? "") !== "" || (env.T3_MONITOR_TOKEN_FILE ?? "") !== "",
   });
   io.out(`${JSON.stringify(report, null, 2)}\n`);
   return report.ready ? 0 : 2;

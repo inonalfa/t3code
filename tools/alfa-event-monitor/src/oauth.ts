@@ -93,6 +93,9 @@ const KNOWN_SCOPES: ReadonlySet<string> = new Set([
   "access:write",
 ]);
 
+/** The server issues about 30 days. A far larger lifetime is a broken or hostile response, not a long token. */
+export const MAX_EXPIRES_IN_SEC = 400 * 86_400;
+
 export type TokenReason =
   | "token_response_not_an_object"
   | "token_access_token_missing"
@@ -126,6 +129,7 @@ export interface TokenDiagnosis {
       | "positive_integer"
       | "non_positive"
       | "non_integer"
+      | "too_large"
       | "absent"
       | "wrong_type";
     readonly scope: "string" | "absent" | "wrong_type";
@@ -198,7 +202,9 @@ export const diagnoseTokenResponse = (raw: unknown): TokenDiagnosis => {
           ? "non_integer"
           : expiresIn <= 0
             ? "non_positive"
-            : "positive_integer";
+            : expiresIn > MAX_EXPIRES_IN_SEC
+              ? "too_large"
+              : "positive_integer";
   if (object && expiresField !== "positive_integer") reasons.push("token_expires_in_invalid");
 
   const scopeValue = r.scope;

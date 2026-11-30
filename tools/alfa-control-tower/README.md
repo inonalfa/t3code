@@ -161,6 +161,7 @@ $env:T3_MONITOR_PROJECT_IDS = "PROJECT-ID"
   shrinks or is replaced, and sets aside a corrupt cursor and rebuilds from the log.
 - An event ahead of the local clock by more than 5 minutes is held and released when the clock catches up; held for
   24 hours it is dropped as a clock fault. Malformed and oversized lines are counted; a mostly malformed log blocks.
+- A run is `blocked` only on an explicit open request (see "What waiting means"); a bare waiting never is.
 - Mapping to tasks stays in the preflight: a thread counts only through the board's own session link or an explicit
   ownership file. A run on any other thread is a blocker, never a guess.
 
@@ -186,6 +187,55 @@ Nothing here changes T3, the board or the repository, so rollback removes only w
 `readiness-cli` reports `liveEventVerification` as `blocked_no_usable_credential`, `fixture_only`,
 `credential_present_but_no_monitor_contact_recorded`, or `monitor_state_shows_contact_unauthenticated_local_file`. The
 last is evidence, not proof: it is read from local files that anyone could have written.
+
+### What "waiting" means
+
+T3 reports `status: "waiting"` for a run waiting on a person **and** for a thread held open by awaited background
+work, so the status alone says nothing about a person. The monitor therefore announces a person only on T3's own
+record of an open approval or question: a `thread.needs_input` event, or a `t3_thread_read` whose
+`pendingRequestCount` is above zero (`t3_thread_list` rows do not carry it, so a waiting row is read first).
+
+| Notice                  | Basis                                                                   | Severity  | Feed run state |
+| ----------------------- | ----------------------------------------------------------------------- | --------- | -------------- |
+| `waiting_for_input`     | `needs_input` event, or a read's `pendingRequestCount > 0`              | attention | `blocked`      |
+| `waiting_on_background` | no open request, and `blockedOnThreadWait`, awaited tasks or a PR watch | info      | `pending`      |
+| `waiting_unclassified`  | no open request and no stated reason                                    | info      | none           |
+| `waiting_ended`         | the open request was answered, or a read sees the thread running        | info      | `pending`      |
+
+Free text is never read. A `waiting_for_input` without one of the two explicit bases (including every notice an
+earlier version wrote from the status alone) yields no run event. An answered request clears an earlier `blocked`;
+an expired or cancelled one proves nothing and clears nothing.
+
+## Continuous pilot runbook (prepared, not activated)
+
+Nothing here is scheduled, started or installed by this package. It is the plan for a person to follow.
+
+**Shape.** One monitor in loop mode plus the feed run on a timer you own. Both are read-only: no notice is sent, no
+board or T3 write happens, and the hourly watch stays as the fallback. The pilot sends nothing, so it cannot double a
+notice; if its output is ever bridged into the private inbox, use the policy's key `threadId + runId + kind`, which
+every notice carries, and keep one deliverer per event.
+
+**Before starting.** `readiness-cli` must be ready for the real inputs, and the Shadow CLI must run clean with the
+real mapping, board snapshot and an explicit ownership source. A thread with no explicit owner stays a blocker; do not
+add one on a guess.
+
+| Concern             | What to do                                                                                                                                                                                                               |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Scope               | Name the exact projects (`T3_MONITOR_PROJECT_IDS`, feed `--allow-project`). Changing the feed's scope rebuilds it from the log, so a narrowed scope drops events and a widened one recovers skipped ones.                |
+| Freshness           | `readiness-cli --max-age-min N` blocks on a stale monitor or feed. Re-run it before trusting a Shadow report; a monitor that has not reconciled within N minutes is not watching.                                        |
+| Auth expiry         | Tokens last about 30 days and cannot refresh. Readiness notes under 3 days left; the monitor halts with `monitor_auth_required` at expiry. Renew with `auth-cli login`, which revokes the old token.                     |
+| Locks, concurrency  | One monitor per state file (pid lock) and one feed per cursor (`feed-state.json.lock`; an overlapping run exits blocked as `feed_already_running`; a dead holder's lock is taken over).                                  |
+| Local file security | Keep every file in one user-only directory. Credential, state, log, cursor and output are refused inside a git worktree; do not set `T3_MONITOR_TOKEN` or `T3_MONITOR_TOKEN_FILE` (unchecked; readiness blocks on them). |
+| Environment         | `T3_MONITOR_ENVIRONMENT_ID` must be the environment UUID. A row whose `t3-thread://v2/<env>/…` link names another environment halts the monitor. The hosted link form is not checked.                                    |
+| Upgrading           | A feed state from an earlier version is set aside and rebuilt from the log; the monitor drops any request an earlier version guessed from the status. Nothing else is migrated.                                          |
+
+**Stop and roll back.** Stop the timer and the monitor; `auth-cli logout` revokes the token and deletes the credential;
+delete the local state, log, cursor and output files, or leave them (nothing reads them unprompted). Re-enable the
+hourly watch if it was paused. Nothing in T3, the board or this repo changes either way.
+
+**Limits.** Feed events carry no `headSha`, so every pull-request board item stays blocked (`missing_head_sha`) until a
+source supplies it. The first live `events/poll` transition, as opposed to a baseline or reconcile, has not been
+observed on a real server.
 
 ## Owner action checklist (no live side effects in this package)
 

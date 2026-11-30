@@ -33,17 +33,20 @@ npm start         # loop until SIGINT/SIGTERM or a halt
 No milestone says whether a task's goal was met, so the monitor never claims it. Every
 notification carries `taskSuccessVerified: false`.
 
-| `kind`                                            | Meaning                                                                                                       |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `turn_completed`                                  | The agent's turn ended without error and nothing is pending. **Not** "the task succeeded".                    |
-| `pending_subagents`                               | The turn ended but background tasks (subagents, commands, monitors) are still open. Not done.                 |
-| `turn_failed` (alert)                             | The run failed.                                                                                               |
-| `waiting_for_input` (attention)                   | The agent waits on a person's answer or approval. Not a failure.                                              |
-| `turn_interrupted`, `turn_cancelled`              | Stopped by someone or something.                                                                              |
-| `recovered`                                       | A run completed after an earlier failure on the same thread.                                                  |
-| `monitor_gap_reconciled`                          | Events may have been missed; states were re-read. Individual changes are reported as their own notifications. |
-| `monitor_degraded` / `monitor_recovered`          | The server was unreachable for a while / is back.                                                             |
-| `monitor_auth_required`, `monitor_protocol_error` | The monitor stopped. A person must act.                                                                       |
+| `kind`                                            | Meaning                                                                                                                  |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `turn_completed`                                  | The agent's turn ended without error and nothing is pending. **Not** "the task succeeded".                               |
+| `pending_subagents`                               | The turn ended but background tasks (subagents, commands, monitors) are still open. Not done.                            |
+| `turn_failed` (alert)                             | The run failed.                                                                                                          |
+| `waiting_for_input` (attention)                   | An approval or question is **open**, from a `needs_input` event or a thread read's `pendingRequestCount`. Not a failure. |
+| `waiting_on_background` (info)                    | Status `waiting` with no open request, held by a thread wait, awaited tasks or a PR watch. No person is asked.           |
+| `waiting_unclassified` (info)                     | Status `waiting`, no open request, no stated reason. No person is confirmed; no action.                                  |
+| `waiting_ended` (info)                            | An open request was answered, or a read sees the thread running again.                                                   |
+| `turn_interrupted`, `turn_cancelled`              | Stopped by someone or something.                                                                                         |
+| `recovered`                                       | A run completed after an earlier failure on the same thread.                                                             |
+| `monitor_gap_reconciled`                          | Events may have been missed; states were re-read. Individual changes are reported as their own notifications.            |
+| `monitor_degraded` / `monitor_recovered`          | The server was unreachable for a while / is back.                                                                        |
+| `monitor_auth_required`, `monitor_protocol_error` | The monitor stopped. A person must act.                                                                                  |
 
 Fields: `id, kind, severity (info|attention|alert), environmentId, threadId, projectId, runId, title,
 summary, occurredAt, source (event|reconcile|monitor), verified, taskSuccessVerified, detail`.

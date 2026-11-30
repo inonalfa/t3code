@@ -1,3 +1,5 @@
+import * as crypto from "node:crypto";
+
 import { parseMonitorNotification, type Scope } from "./evidence.ts";
 import type { RunEvent, RunState } from "./shadow-input.ts";
 
@@ -40,6 +42,10 @@ const RUN_STATE: Readonly<Record<string, RunState>> = {
   recovered: "completed",
   // Background work is still open: the run is not finished.
   pending_subagents: "pending",
+  // Native fields say background work, a thread wait or a watch holds the thread: still in progress.
+  waiting_on_background: "pending",
+  // An answered request means the run carries on: this supersedes an earlier "blocked".
+  waiting_ended: "pending",
   waiting_for_input: "blocked",
   turn_interrupted: "blocked",
   turn_cancelled: "blocked",
@@ -50,12 +56,18 @@ export interface HeldEvent {
   readonly heldSince: string;
 }
 
+export const FEED_STATE_VERSION = 2;
+
 export interface FeedState {
-  readonly version: 1;
+  readonly version: 2;
   /** Bytes of the source log already consumed. */
   readonly offset: number;
-  /** Fingerprint of the log's first bytes; a different one means the log was replaced. */
+  /** Fingerprint of the log's first line; a different one means the log was replaced. */
   readonly anchor: string | null;
+  /** Fingerprint of the bytes just before the cursor; a mismatch means the log was rewritten under it. */
+  readonly tailAnchor: string | null;
+  /** The scope this state was built under. A different scope rebuilds from the log. */
+  readonly scopeKey: string | null;
   readonly seen: ReadonlyArray<string>;
   readonly events: ReadonlyArray<RunEvent>;
   readonly held: ReadonlyArray<HeldEvent>;
@@ -66,9 +78,11 @@ export interface FeedState {
 }
 
 export const emptyFeedState = (): FeedState => ({
-  version: 1,
+  version: FEED_STATE_VERSION,
   offset: 0,
   anchor: null,
+  tailAnchor: null,
+  scopeKey: null,
   seen: [],
   events: [],
   held: [],
@@ -179,6 +193,20 @@ export const ingestLines = (
       continue;
     }
     const { evidence } = admitted;
+    // A bare "waiting" is not a person asked. Only an explicit request may block; a waiting the monitor
+    // could not classify yields no run event at all.
+    if (evidence.kind === "waiting_for_input" && !evidence.explicitRequest) {
+      bump(rejected, "waiting_without_explicit_request");
+      continue;
+    }
+    if (evidence.kind === "waiting_ended" && !evidence.resumed) {
+      bump(rejected, "waiting_ended_not_resumed");
+      continue;
+    }
+    if (evidence.kind === "waiting_unclassified") {
+      bump(rejected, "waiting_unclassified");
+      continue;
+    }
     const runState = RUN_STATE[evidence.kind];
     const id = `n-${evidence.notificationId}`;
     if (
@@ -218,9 +246,11 @@ export const ingestLines = (
   const last = kept.at(-1);
   return {
     state: {
-      version: 1,
+      version: FEED_STATE_VERSION,
       offset: state.offset,
       anchor: state.anchor,
+      tailAnchor: state.tailAnchor,
+      scopeKey: state.scopeKey,
       seen: uniqueSeen,
       events: kept,
       held,
@@ -250,6 +280,21 @@ export const toEventsFile = (state: FeedState, synthetic: boolean) => ({
   events: state.events,
 });
 
+/** What the state was built under. Changing any part means earlier decisions no longer apply. */
+export const scopeKeyOf = (scope: Scope): string =>
+  crypto
+    .createHash("sha256")
+    .update(
+      JSON.stringify([
+        scope.environmentId,
+        scope.allowedProjectIds.toSorted(),
+        scope.excludedProjectIds.toSorted(),
+        scope.excludedThreadIds.toSorted(),
+      ]),
+    )
+    .digest("hex")
+    .slice(0, 32);
+
 export const scopeFrom = (input: {
   readonly environmentId: string;
   readonly allowedProjectIds: ReadonlyArray<string>;
@@ -266,6 +311,8 @@ const KEYS = new Set([
   "version",
   "offset",
   "anchor",
+  "tailAnchor",
+  "scopeKey",
   "seen",
   "events",
   "held",
@@ -288,14 +335,27 @@ const isEvent = (value: unknown): value is RunEvent =>
 
 /** Strict: a state file that is not exactly this shape is treated as corrupt by the caller. */
 export const parseFeedState = (raw: unknown): FeedState | undefined => {
-  if (!isRecord(raw) || raw.version !== 1) return undefined;
+  if (!isRecord(raw) || raw.version !== FEED_STATE_VERSION) return undefined;
   if (!Object.keys(raw).every((key) => KEYS.has(key))) return undefined;
-  const { offset, anchor, seen, events, held, lastIngestAt, lastEventAt, monitorStatus } = raw;
+  const {
+    offset,
+    anchor,
+    tailAnchor,
+    scopeKey,
+    seen,
+    events,
+    held,
+    lastIngestAt,
+    lastEventAt,
+    monitorStatus,
+  } = raw;
   if (
     typeof offset !== "number" ||
     !Number.isSafeInteger(offset) ||
     offset < 0 ||
     (anchor !== null && typeof anchor !== "string") ||
+    (tailAnchor !== null && typeof tailAnchor !== "string") ||
+    (scopeKey !== null && typeof scopeKey !== "string") ||
     !Array.isArray(seen) ||
     !seen.every((id) => typeof id === "string" && EVENT_ID.test(id)) ||
     !Array.isArray(events) ||
@@ -316,9 +376,11 @@ export const parseFeedState = (raw: unknown): FeedState | undefined => {
     return undefined;
   }
   return {
-    version: 1,
+    version: FEED_STATE_VERSION,
     offset,
     anchor,
+    tailAnchor,
+    scopeKey,
     seen: seen as ReadonlyArray<string>,
     events: events as ReadonlyArray<RunEvent>,
     held: held as ReadonlyArray<HeldEvent>,

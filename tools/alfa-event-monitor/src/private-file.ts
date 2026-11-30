@@ -127,6 +127,13 @@ export const assertPrivateFile = (file: string, ops: PrivateFileOps = realOps): 
   return stat;
 };
 
+/** Makes the directory (user-only where it is new, on every platform), so a lock or file in it is too. */
+export const ensurePrivateDirectory = (dir: string, ops: PrivateFileOps = realOps) => {
+  const created = !fs.existsSync(dir);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (created && ops.platform === "win32") lockWindows(dir, ops, true);
+};
+
 /**
  * Creates the file empty, locks it, and only then writes: the secret never exists in a file another
  * account could open. Replaces the target atomically.
@@ -142,9 +149,7 @@ export const writePrivateFile = (
     throw new PrivateFileError("private_file_inside_git_worktree");
   }
   const dir = path.dirname(resolved);
-  const created = !fs.existsSync(dir);
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (created && ops.platform === "win32") lockWindows(dir, ops, true);
+  ensurePrivateDirectory(dir, ops);
   const temp = path.join(
     dir,
     `.${path.basename(resolved)}.${crypto.randomBytes(6).toString("hex")}`,

@@ -151,6 +151,20 @@ export const runAuthCli = async (
         return 0;
       }
       case "login": {
+        // A new sign-in replaces the stored token; the old one stays valid at the server until it
+        // expires, so it is read first and ended once the new one is safely stored.
+        let previous: string | null = null;
+        if (fs.existsSync(credentialFile)) {
+          try {
+            previous = readCredential(credentialFile, {
+              resource: `${new URL(mcpUrl).origin}/mcp`,
+              now: new Date(0),
+              ops: deps.ops,
+            }).accessToken;
+          } catch {
+            previous = null;
+          }
+        }
         const issued = await runLogin(mcpUrl, {
           ...http,
           now: deps.now,
@@ -173,11 +187,22 @@ export const runAuthCli = async (
           },
           deps.ops,
         );
+        const previousCredential =
+          previous === null
+            ? "none"
+            : previous === issued.accessToken
+              ? "none"
+              : issued.revocationEndpoint === null
+                ? "server_offers_no_revocation"
+                : (await revokeToken(issued.revocationEndpoint, previous, http))
+                  ? "revoked"
+                  : "revocation_failed";
         print({
           ok: true,
           stored: true,
           scope: READ_ONLY_SCOPE,
           expiresAt: issued.expiresAt,
+          previousCredential,
           note: "the token was written to a file only your OS account can read; it is not printed",
         });
         return 0;
