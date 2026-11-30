@@ -96,8 +96,8 @@ confirm it on first contact (see the checklist below).
   sent only to the configured origin, with redirects refused. Logs are one JSON line per event
   with named fields only: ids, counts and short codes. They never contain thread titles, message
   text, response bodies or the token (also redacted by value and by `Bearer …` shape).
-- **Never writes to T3.** The state file may not live under `.t3/userdata`. The default is
-  `./.alfa-event-monitor/state.json` (mode 0600, replaced atomically).
+- **Never writes to T3.** Every writer (state, log, credential, cursor, output) refuses `.t3/userdata` at any depth, through symlinks and junctions, in any case or Windows name form, and the folder a custom `T3CODE_HOME` names, before it creates anything.
+  The default state file is `./.alfa-event-monitor/state.json` (mode 0600, replaced atomically).
 - **URL.** `https`, or `http` on `localhost`/`127.0.0.1`, ending `/mcp`, no embedded credentials.
 
 ## Configuration
@@ -109,6 +109,7 @@ confirm it on first contact (see the checklist below).
 | `T3_MONITOR_TOKEN_FILE` / `T3_MONITOR_TOKEN` | one of   | — a token you manage yourself                                                    |
 | `T3_MONITOR_PROJECT_IDS`                     | yes      | — comma-separated, no default scope                                              |
 | `T3_MONITOR_ENVIRONMENT_ID`                  | yes      | — keys dedupe and state; use the environment UUID (see the control tower README) |
+| `T3_MONITOR_STRICT`                          | no       | `1` refuses a bare token and a non-UUID environment id (pilot mode)              |
 | `T3_MONITOR_EXCLUDE_THREAD_IDS`              | no       | none                                                                             |
 | `T3_MONITOR_STATE_FILE`                      | no       | `./.alfa-event-monitor/state.json`                                               |
 | `T3_MONITOR_NOTIFY_FILE`                     | no       | `notifications.jsonl` beside the state file; `-` writes to stdout                |

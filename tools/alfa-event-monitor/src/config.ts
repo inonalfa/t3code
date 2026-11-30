@@ -60,6 +60,9 @@ export const readToken = (env: Env, now: Date = new Date()): string => {
     const url = assertSafeMcpUrl(env.T3_MONITOR_MCP_URL ?? "");
     return readCredential(credentialFile, { resource: `${url.origin}/mcp`, now }).accessToken;
   }
+  if (env.T3_MONITOR_STRICT === "1") {
+    throw new Error("Strict mode needs T3_MONITOR_CREDENTIAL_FILE; a bare token is not accepted");
+  }
   const file = env.T3_MONITOR_TOKEN_FILE;
   const token =
     file !== undefined && file !== "" ? fs.readFileSync(file, "utf8") : env.T3_MONITOR_TOKEN;
@@ -71,6 +74,8 @@ export const readToken = (env: Env, now: Date = new Date()): string => {
   return trimmed;
 };
 
+const STRICT_ENVIRONMENT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+
 export const parseConfig = (env: Env, cwd: string): CliConfig => {
   const url = assertSafeMcpUrl(env.T3_MONITOR_MCP_URL ?? "");
   const projectIds = list(env.T3_MONITOR_PROJECT_IDS);
@@ -80,6 +85,16 @@ export const parseConfig = (env: Env, cwd: string): CliConfig => {
   const environmentId = env.T3_MONITOR_ENVIRONMENT_ID?.trim() ?? "";
   if (environmentId === "")
     throw new Error("Set T3_MONITOR_ENVIRONMENT_ID to a label for this server");
+  if (env.T3_MONITOR_STRICT === "1") {
+    // The pilot reads only through a checked credential and names its environment by UUID, so a
+    // mismatch with the server can be told apart from a label.
+    if (!STRICT_ENVIRONMENT.test(environmentId)) {
+      throw new Error("Strict mode needs T3_MONITOR_ENVIRONMENT_ID to be the environment UUID");
+    }
+    if ((env.T3_MONITOR_TOKEN ?? "") !== "" || (env.T3_MONITOR_TOKEN_FILE ?? "") !== "") {
+      throw new Error("Strict mode refuses T3_MONITOR_TOKEN and T3_MONITOR_TOKEN_FILE");
+    }
+  }
   const stateFile = path.resolve(
     cwd,
     env.T3_MONITOR_STATE_FILE ?? ".alfa-event-monitor/state.json",

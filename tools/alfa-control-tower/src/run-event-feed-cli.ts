@@ -19,6 +19,7 @@ import {
   parseFeedState,
   scopeFrom,
   scopeKeyOf,
+  currentEvents,
   toEventsFile,
   type FeedState,
   type IngestReport,
@@ -301,12 +302,15 @@ const finish = (
   options: FeedOptions,
 ) => {
   const ops = options.ops ?? realOps;
+  const shown = currentEvents(state, options.now);
+  if (shown.staleBlockedOmitted > 0)
+    notes.push(`stale_blocked_omitted:${shown.staleBlockedOmitted}`);
   if (write) {
     // Output first, state second: a crash in between replays the same lines to the same ids.
     const writeOptions = { allowInsideGitWorktree: options.synthetic };
     writePrivateFile(
       options.paths.out,
-      `${JSON.stringify(toEventsFile(state, options.synthetic))}\n`,
+      `${JSON.stringify(toEventsFile(shown.events, options.synthetic))}\n`,
       ops,
       writeOptions,
     );
@@ -334,6 +338,8 @@ const finish = (
     ingest: report,
     events: {
       retained: state.events.length,
+      shownToPreflight: shown.events.length,
+      staleBlockedOmitted: shown.staleBlockedOmitted,
       heldForClockSkew: state.held.length,
       lastEventAt: state.lastEventAt,
       lastIngestAt: state.lastIngestAt,

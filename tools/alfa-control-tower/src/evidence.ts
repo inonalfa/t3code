@@ -60,6 +60,8 @@ export interface MonitorEvidence {
   readonly explicitRequest: boolean;
   /** A request ended with an answer, or a read saw the thread running again. */
   readonly resumed: boolean;
+  /** For background waiting, what T3's own fields said held the thread; null otherwise. */
+  readonly waitBasis: string | null;
 }
 
 /**
@@ -98,11 +100,14 @@ export const parseMonitorNotification = (
   const resumed =
     n.kind === "waiting_ended" &&
     (detail.resolution === "resolved" || detail.resolution === "observed_running");
+  const waitBasis =
+    n.kind === "waiting_on_background" && typeof detail.basis === "string" ? detail.basis : null;
   return {
     ok: true,
     evidence: {
       explicitRequest,
       resumed,
+      waitBasis,
       notificationId: n.id,
       kind: n.kind as TurnReport,
       threadId: n.threadId,

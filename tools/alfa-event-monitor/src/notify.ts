@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
+import { assertNotInT3Userdata } from "./private-file.ts";
 import type { Notification, NotificationAdapter } from "./types.ts";
 
 /**
@@ -11,6 +12,7 @@ import type { Notification, NotificationAdapter } from "./types.ts";
 export const makeJsonlAdapter = (file: string): NotificationAdapter => ({
   name: "jsonl",
   deliver: async (notification) => {
+    assertNotInT3Userdata(file);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.appendFileSync(file, `${JSON.stringify(notification)}\n`, { mode: 0o600 });
   },

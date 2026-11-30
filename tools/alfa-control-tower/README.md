@@ -198,9 +198,11 @@ record of an open approval or question: a `thread.needs_input` event, or a `t3_t
 | Notice                  | Basis                                                                   | Severity  | Feed run state |
 | ----------------------- | ----------------------------------------------------------------------- | --------- | -------------- |
 | `waiting_for_input`     | `needs_input` event, or a read's `pendingRequestCount > 0`              | attention | `blocked`      |
-| `waiting_on_background` | no open request, and `blockedOnThreadWait`, awaited tasks or a PR watch | info      | `pending`      |
+| `waiting_on_background` | no open request, and `blockedOnThreadWait`, awaited tasks or a PR watch | info      | `pending`*     |
 | `waiting_unclassified`  | no open request and no stated reason                                    | info      | none           |
 | `waiting_ended`         | the open request was answered, or a read sees the thread running        | info      | `pending`      |
+
+*Only awaited tasks or a thread wait yield `pending`; a watched pull request alone, or an unstated basis, yields no run event.
 
 Free text is never read. A `waiting_for_input` without one of the two explicit bases (including every notice an
 earlier version wrote from the status alone) yields no run event. An answered request clears an earlier `blocked`;
@@ -236,6 +238,58 @@ hourly watch if it was paused. Nothing in T3, the board or this repo changes eit
 **Limits.** Feed events carry no `headSha`, so every pull-request board item stays blocked (`missing_head_sha`) until a
 source supplies it. The first live `events/poll` transition, as opposed to a baseline or reconcile, has not been
 observed on a real server.
+
+### One-shot manual pilot (bounded, not scheduled)
+
+`pilot/one-shot.ps1` is the only thing meant to touch a real server, and only when you run it. It watches **one**
+allowlisted project, makes a few `--once` polls, runs the feed and the readiness report, and prints counts and
+labels only. It never opens your credential (the monitor reads it through its own checks), sends nothing, schedules
+nothing, and writes only inside a fresh user-only directory it creates through the shared guard (which refuses
+`.t3/userdata` and any git worktree).
+
+```powershell
+cd tools\alfa-control-tower\pilot
+.\one-shot.ps1 -McpUrl https://HOST/mcp -EnvironmentId ENV-UUID -ProjectId PROJECT-ID `
+  -CredentialFile C:\path\to\your\existing\credential.json -DryRun      # validate and print the plan
+.\one-shot.ps1 -McpUrl https://HOST/mcp -EnvironmentId ENV-UUID -ProjectId PROJECT-ID `
+  -CredentialFile C:\path\to\your\existing\credential.json -Polls 3 -WaitSeconds 60
+```
+
+- Run it while something real happens in that project (an agent finishes, fails or asks for approval). Poll 1 is a
+  baseline; only later polls can see a transition. Strict mode is on: a bare token, or an environment id that is not the
+  UUID, is refused before anything runs.
+- **Share only its printed evidence block.** It holds counts (`from_events_poll` versus `from_reconcile`), kinds, the
+  feed's accepted/retained/rejected counts and the readiness labels. It prints no ids, titles, URLs or credential data.
+- **Read the result strictly.** `RESULT: UNVERIFIED` means no `events/poll` transition was recorded: a baseline and a
+  reconcile prove contact, not that live transitions work. A recorded transition is one data point, not production evidence.
+- **Rollback.** `-Cleanup` deletes the run directory, or delete it yourself; it holds thread ids, so keep it private.
+  Nothing else changed. Pass `-Cleanup` only after you have copied the evidence block.
+
+### Runbook: what to do, in order
+
+1. **Refresh the mapping, read-only.** Take the board snapshot with this package's own `board-snapshot.graphql` (the
+   command is under "Shadow preflight"), not a thinner query: the preflight refuses a snapshot without field and option
+   ids, paging information or pull-request head SHAs, and that is correct. Write it to a user-only directory outside
+   any repository. Check each pull-request item's head SHA against the authoritative repository before trusting it.
+2. **Ownership is approved, not proposed.** Only the board's own `Session link` (in the exact `t3-thread://v2/<env>/<thread>`
+   form, for the environment you pass) or an ownership file a person wrote counts. A proposal from a mapping pass, a title,
+   a label or a completed run is not ownership. A thread with no owner stays a blocker (`unowned_thread`); never add a link
+   to clear it.
+3. **Identity.** `T3_MONITOR_ENVIRONMENT_ID`, `--environment` and the board's session links all carry the same environment UUID.
+4. **Scope.** One allowlisted project at first. A run's project must be on the allowlist and its thread not excluded.
+5. **Replay.** Re-running the feed or the monitor, copying or rotating the log, or restoring older state never double counts:
+   every notice has a stable id and the feed dedupes by it, and it re-reads from the start if the log is replaced or rewritten.
+6. **Freshness and clock.** `readiness-cli --max-age-min N` blocks on a stale monitor or feed. An event more than five
+   minutes ahead of the local clock is held, then dropped after a day. A `blocked` run nobody followed for 48 hours is no
+   longer shown to the preflight (the feed counts it in `staleBlockedOmitted`); the evidence is kept.
+7. **Credential expiry.** About 30 days, no refresh. Readiness notes under 3 days left; at expiry the monitor halts with
+   `monitor_auth_required`. Renew with `auth-cli login` (which ends the old token), or revoke with `auth-cli logout`.
+8. **No duplicate notices.** The pilot sends none. Keep the hourly watch as the fallback; if the pilot's output is later bridged
+   into the private inbox, use the policy's key `threadId + runId + kind` and a single deliverer.
+9. **No sends, no Make writes, no board writes.** Nothing in this package can; keep it that way until each is separately approved.
+
+A background wait held only by a **watched pull request** gives no run event: a watch alone is not evidence that work is under
+way, so it never advances a Todo item. Awaited background tasks and a wait on another thread do.
 
 ## Owner action checklist (no live side effects in this package)
 

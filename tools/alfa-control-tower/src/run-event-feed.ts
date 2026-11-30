@@ -199,6 +199,16 @@ export const ingestLines = (
       bump(rejected, "waiting_without_explicit_request");
       continue;
     }
+    // A watched pull request alone does not show work is under way, and an unknown basis shows nothing:
+    // only awaited tasks or a thread wait may say the run is still in progress.
+    if (
+      evidence.kind === "waiting_on_background" &&
+      evidence.waitBasis !== "background_tasks" &&
+      evidence.waitBasis !== "thread_wait"
+    ) {
+      bump(rejected, "waiting_on_watch_or_unstated_basis");
+      continue;
+    }
     if (evidence.kind === "waiting_ended" && !evidence.resumed) {
       bump(rejected, "waiting_ended_not_resumed");
       continue;
@@ -274,10 +284,23 @@ export const ingestLines = (
 };
 
 /** The file the Shadow preflight reads. Only plain facts; the schema has no place for free text. */
-export const toEventsFile = (state: FeedState, synthetic: boolean) => ({
+/** A "blocked" nobody has followed for this long is stale: it is no longer a current ask. */
+export const BLOCKED_STALE_MS = 48 * 3_600_000;
+
+/** What the preflight should see now: the retained events, less any blocked run that has gone stale. */
+export const currentEvents = (state: FeedState, now: Date) => {
+  const events = state.events.filter(
+    (event) =>
+      event.runState !== "blocked" ||
+      now.getTime() - Date.parse(event.occurredAt) <= BLOCKED_STALE_MS,
+  );
+  return { events, staleBlockedOmitted: state.events.length - events.length };
+};
+
+export const toEventsFile = (events: ReadonlyArray<RunEvent>, synthetic: boolean) => ({
   version: 1 as const,
   ...(synthetic ? { synthetic: true as const } : {}),
-  events: state.events,
+  events,
 });
 
 /** What the state was built under. Changing any part means earlier decisions no longer apply. */

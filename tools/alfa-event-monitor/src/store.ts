@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
+import { isInsideT3Userdata, type InstallLocation } from "./private-file.ts";
 import type { Notification, PersistedState, ThreadState } from "./types.ts";
 
 export interface StateStore {
@@ -113,13 +114,8 @@ const salvage = (value: unknown): Salvage => ({
  * T3 Code's own state lives under `.t3/userdata`. A monitor that wrote there would be writing
  * into the live install, so that location is refused.
  */
-export const assertSafeStatePath = (file: string) => {
-  const parts = path
-    .resolve(file)
-    .split(path.sep)
-    .map((part) => part.toLowerCase());
-  const at = parts.indexOf(".t3");
-  if (at !== -1 && parts[at + 1] === "userdata") {
+export const assertSafeStatePath = (file: string, where?: InstallLocation) => {
+  if (isInsideT3Userdata(file, where)) {
     throw new Error("The state file must not live under .t3/userdata");
   }
 };

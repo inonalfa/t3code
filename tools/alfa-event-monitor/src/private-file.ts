@@ -45,6 +45,68 @@ const realExec: Exec = (command, args) => {
 
 export const realOps: PrivateFileOps = { platform: process.platform, exec: realExec };
 
+export interface InstallLocation {
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly homedir?: string;
+}
+
+/** Windows ignores trailing dots and spaces in a name and the long-path prefixes; both name the same folder. */
+const normalizeSegments = (value: string): Array<string> => {
+  const bare = value.replace(/^[\\/][\\/][?.][\\/]/u, "");
+  return bare
+    .split(/[\\/]+/u)
+    .map((part) =>
+      (process.platform === "win32" ? part.replace(/[. ]+$/u, "") : part).toLowerCase(),
+    )
+    .filter((part) => part !== "" && part !== ".");
+};
+
+/** The real location of a path that may not exist yet: its deepest existing ancestor resolved, the rest appended. */
+const realLocation = (target: string): string => {
+  const tail: Array<string> = [];
+  for (let current = path.resolve(target); ; current = path.dirname(current)) {
+    try {
+      return path.join(fs.realpathSync.native(current), ...tail.toReversed());
+    } catch {
+      tail.push(path.basename(current));
+      if (path.dirname(current) === current) return path.resolve(target);
+    }
+  }
+};
+
+const startsWithSegments = (segments: Array<string>, prefix: Array<string>) =>
+  prefix.length > 0 && prefix.every((part, index) => segments[index] === part);
+
+/**
+ * True when a path is, or resolves into, T3 Code's own state: any `.t3/userdata` pair at any depth
+ * (so `.t3/scratch/…/.t3/userdata` is caught), the install's real folder as reached through a symlink or
+ * junction, `..`, mixed separators, case or Windows name quirks, and the folder a custom `T3CODE_HOME` names.
+ */
+export const isInsideT3Userdata = (target: string, where: InstallLocation = {}): boolean => {
+  const env = where.env ?? process.env;
+  const forms = [path.resolve(target), realLocation(target)];
+  const roots = [path.join(where.homedir ?? os.homedir(), ".t3", "userdata")];
+  if (env.T3CODE_HOME !== undefined && env.T3CODE_HOME !== "") {
+    roots.push(path.join(path.resolve(env.T3CODE_HOME), "userdata"));
+  }
+  const rootSegments = roots.flatMap((root) => [
+    normalizeSegments(root),
+    normalizeSegments(realLocation(root)),
+  ]);
+  return forms.some((form) => {
+    const segments = normalizeSegments(form);
+    const named = segments.some(
+      (part, index) => part === ".t3" && segments[index + 1] === "userdata",
+    );
+    return named || rootSegments.some((root) => startsWithSegments(segments, root));
+  });
+};
+
+/** Every writer calls this before it creates or writes anything. */
+export const assertNotInT3Userdata = (target: string, where: InstallLocation = {}) => {
+  if (isInsideT3Userdata(target, where)) throw new PrivateFileError("path_inside_t3_userdata");
+};
+
 export const insideGitWorktree = (file: string): boolean => {
   for (let dir = path.dirname(path.resolve(file)); ; dir = path.dirname(dir)) {
     if (fs.existsSync(path.join(dir, ".git"))) return true;
@@ -129,6 +191,7 @@ export const assertPrivateFile = (file: string, ops: PrivateFileOps = realOps): 
 
 /** Makes the directory (user-only where it is new, on every platform), so a lock or file in it is too. */
 export const ensurePrivateDirectory = (dir: string, ops: PrivateFileOps = realOps) => {
+  assertNotInT3Userdata(dir);
   const created = !fs.existsSync(dir);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   if (created && ops.platform === "win32") lockWindows(dir, ops, true);
@@ -145,6 +208,7 @@ export const writePrivateFile = (
   options: { readonly allowInsideGitWorktree?: boolean } = {},
 ) => {
   const resolved = path.resolve(file);
+  assertNotInT3Userdata(resolved);
   if (options.allowInsideGitWorktree !== true && insideGitWorktree(resolved)) {
     throw new PrivateFileError("private_file_inside_git_worktree");
   }
