@@ -183,5 +183,7 @@ export interface PersistedState {
   readonly stateReset: boolean;
   readonly droppedNotifications: number;
   readonly lastReconcileAt: string | null;
+  /** The last time all three event polls succeeded. Process execution alone never sets it. */
+  readonly lastPollOkAt: string | null;
   readonly health: MonitorHealth;
 }

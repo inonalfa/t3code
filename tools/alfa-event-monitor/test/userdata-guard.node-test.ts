@@ -1,4 +1,5 @@
 import * as assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -215,5 +216,34 @@ describe("every writer refuses before it creates anything", () => {
     writePrivateFile(file, "ok");
     assert.equal(fs.readFileSync(file, "utf8"), "ok");
     assert.doesNotThrow(() => assertSafeStatePath(path.join(root, "safe", "state.json")));
+  });
+});
+
+describe("Windows 8.3 short names", { skip: process.platform !== "win32" }, () => {
+  it("refuses a short-name alias of the install folder, when the volume has short names", (t) => {
+    const { root, where } = tree();
+    // A name that needs a short form: longer than eight characters, so Windows may assign one.
+    const longHome = path.join(root, "a-long-home-folder-name");
+    fs.mkdirSync(path.join(longHome, ".t3", "userdata"), { recursive: true });
+    let short = longHome;
+    try {
+      short = (
+        spawnSync("cmd.exe", ["/d", "/c", `for %I in ("${longHome}") do @echo %~sI`], {
+          encoding: "utf8",
+          windowsVerbatimArguments: true,
+        }).stdout ?? longHome
+      ).trim();
+    } catch {
+      short = longHome;
+    }
+    if (short.toLowerCase() === longHome.toLowerCase() || !short.includes("~")) {
+      t.skip("this volume does not create 8.3 short names");
+      return;
+    }
+    const viaShort = path.join(short, ".t3", "userdata", "state.json");
+    assert.equal(isInsideT3Userdata(viaShort, where), true);
+    // The install folder reached only through the short name of a home that is not named in the guard's own list.
+    const other = { homedir: short, env: {} };
+    assert.equal(isInsideT3Userdata(path.join(longHome, ".t3", "userdata", "x"), other), true);
   });
 });

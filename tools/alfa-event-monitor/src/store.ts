@@ -23,6 +23,7 @@ export const initialState = (environmentId: string): PersistedState => ({
   stateReset: false,
   droppedNotifications: 0,
   lastReconcileAt: null,
+  lastPollOkAt: null,
   health: { status: "ok", consecutiveFailures: 0, haltedReason: null },
 });
 
@@ -101,6 +102,7 @@ const normalize = (value: unknown): PersistedState | null => {
     droppedNotifications:
       typeof value.droppedNotifications === "number" ? value.droppedNotifications : 0,
     lastReconcileAt: isString(value.lastReconcileAt) ? value.lastReconcileAt : null,
+    lastPollOkAt: isString(value.lastPollOkAt) ? value.lastPollOkAt : null,
     health: health as unknown as PersistedState["health"],
   };
 };

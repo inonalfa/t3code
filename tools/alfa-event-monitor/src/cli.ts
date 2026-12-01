@@ -1,47 +1,19 @@
 import * as fs from "node:fs";
 
-import { makeMcpClient } from "./client.ts";
-import { parseConfig, readToken } from "./config.ts";
-import { makeLogger, makeRedactor } from "./log.ts";
-import { createMonitor } from "./monitor.ts";
-import { makeJsonlAdapter, makeStdoutAdapter } from "./notify.ts";
-import { makeFileStore, type StateStore } from "./store.ts";
+import { createMonitorRuntime, EXIT } from "./runtime.ts";
 
 const once = process.argv.includes("--once");
 
 const main = async (): Promise<number> => {
-  const config = parseConfig(process.env, process.cwd());
-  const redact = makeRedactor([config.token]);
-  const log = makeLogger(
-    (line) => process.stderr.write(`${line}\n`),
-    redact,
-    () => new Date(),
-  );
-  const client = makeMcpClient({
-    url: config.mcpUrl,
-    // Read per request so a token file replaced by a person is picked up after a restart.
-    getToken: () => readToken(process.env),
+  const runtime = createMonitorRuntime(process.env, process.cwd(), {
     fetch,
-    timeoutMs: config.requestTimeoutMs,
-  });
-  const store: StateStore = makeFileStore(
-    config.stateFile,
-    config.monitor.environmentId,
-    (movedTo) => log.warn("state_quarantined", { movedTo }),
-  );
-  process.once("exit", () => store.release?.());
-  const monitor = createMonitor({
-    config: config.monitor,
-    client,
-    store,
-    adapter:
-      config.notifyFile === null
-        ? makeStdoutAdapter((line) => process.stdout.write(`${line}\n`))
-        : makeJsonlAdapter(config.notifyFile),
-    log,
     now: () => new Date(),
     random: Math.random,
+    writeLog: (line) => process.stderr.write(`${line}\n`),
+    writeStdout: (line) => process.stdout.write(`${line}\n`),
   });
+  process.once("exit", () => runtime.release());
+  const { config, monitor, log } = runtime;
   log.info("started", {
     environmentId: config.monitor.environmentId,
     projects: config.monitor.projectIds.length,
@@ -49,7 +21,9 @@ const main = async (): Promise<number> => {
   });
   if (once) {
     const result = await monitor.cycle();
-    return result.halted ? 3 : 0;
+    runtime.afterCycle(result);
+    // A cycle that could not reach the server is a failure, whatever the process did: never "0, ok".
+    return result.halted ? EXIT.halted : result.ok ? EXIT.ok : EXIT.cycleFailed;
   }
   const controller = new AbortController();
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
@@ -63,7 +37,7 @@ const main = async (): Promise<number> => {
       }),
     controller.signal,
   );
-  return outcome === "halted" ? 3 : 0;
+  return outcome === "halted" ? EXIT.halted : EXIT.ok;
 };
 
 // Set, not process.exit(): forcing exit while fetch sockets close crashes Node on Windows.
@@ -75,6 +49,6 @@ main().then(
     // Configuration errors name the variable, never its value.
     const message = error instanceof Error ? error.message : "unknown";
     fs.writeSync(2, `${JSON.stringify({ level: "error", event: "fatal", message })}\n`);
-    process.exitCode = 2;
+    process.exitCode = EXIT.config;
   },
 );

@@ -5,7 +5,6 @@ import * as path from "node:path";
 import { after, describe, it } from "node:test";
 
 import { runFeedOnce, type FeedOptions } from "../src/run-event-feed-cli.ts";
-import { BLOCKED_STALE_MS } from "../src/run-event-feed.ts";
 import { parseRunEvents } from "../src/shadow-input.ts";
 
 const ENV = "11111111-2222-4333-8444-555555555555";
@@ -93,63 +92,5 @@ describe("a watch alone does not show work is under way", () => {
     assert.equal(result.ingest.accepted, 0);
     assert.deepEqual(result.ingest.rejected, { waiting_on_watch_or_unstated_basis: 5 });
     assert.equal(shown(paths).length, 0);
-  });
-});
-
-describe("a blocked run that nobody followed goes stale", () => {
-  const make = (kind: string, occurredAt: string, extra: Record<string, unknown> = {}) =>
-    note({ kind, occurredAt, ...extra });
-  const explicit = { detail: { requestBasis: "needs_input_event", requestKind: "approval" } };
-
-  it("stops showing a blocked run after the limit, whatever made it blocked", () => {
-    const paths = scratch();
-    const old = new Date(NOW.getTime() - BLOCKED_STALE_MS - 60_000).toISOString();
-    const recent = new Date(NOW.getTime() - BLOCKED_STALE_MS + 3_600_000).toISOString();
-    append(
-      paths.source,
-      make("waiting_for_input", old, explicit),
-      make("turn_cancelled", old),
-      make("turn_interrupted", old),
-      make("waiting_for_input", recent, explicit),
-      make("turn_cancelled", recent),
-    );
-    const result = runFeedOnce(opts(paths));
-    assert.equal(result.ingest.accepted, 5, "all five were valid evidence");
-    assert.equal(shown(paths).length, 2);
-    assert.equal(result.events.staleBlockedOmitted, 3);
-    assert.ok(result.notes.includes("stale_blocked_omitted:3"));
-  });
-
-  it("never drops a failed, completed or pending run for age: only an unfollowed ask goes stale", () => {
-    const paths = scratch();
-    const old = new Date(NOW.getTime() - 30 * 86_400_000).toISOString();
-    append(
-      paths.source,
-      make("turn_failed", old),
-      make("turn_completed", old),
-      make("waiting_on_background", old, {
-        source: "reconcile",
-        detail: { basis: "thread_wait", pendingRequests: 0 },
-      }),
-    );
-    runFeedOnce(opts(paths));
-    assert.deepEqual(
-      shown(paths)
-        .map((e) => e.runState)
-        .toSorted(),
-      ["completed", "failed", "pending"],
-    );
-  });
-
-  it("a blocked run turns stale as time passes, while the evidence is kept", () => {
-    const paths = scratch();
-    append(paths.source, make("waiting_for_input", "2026-11-30T11:00:00.000Z", { ...explicit }));
-    runFeedOnce(opts(paths));
-    assert.equal(shown(paths).length, 1);
-    const later = new Date(NOW.getTime() + BLOCKED_STALE_MS + 3_600_000);
-    const result = runFeedOnce(opts(paths, later));
-    assert.equal(shown(paths).length, 0);
-    assert.equal(result.events.staleBlockedOmitted, 1);
-    assert.equal(result.events.retained, 1, "only what the preflight sees changes");
   });
 });

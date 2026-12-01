@@ -62,7 +62,7 @@ const normalizeSegments = (value: string): Array<string> => {
 };
 
 /** The real location of a path that may not exist yet: its deepest existing ancestor resolved, the rest appended. */
-const realLocation = (target: string): string => {
+export const realLocation = (target: string): string => {
   const tail: Array<string> = [];
   for (let current = path.resolve(target); ; current = path.dirname(current)) {
     try {
@@ -236,6 +236,29 @@ export const writePrivateFile = (
     throw error;
   }
   assertPrivateFile(resolved, ops);
+};
+
+/** Appends to a user-only file (created empty, locked first), refusing T3's own data. */
+export const appendPrivateFile = (file: string, text: string, ops: PrivateFileOps = realOps) => {
+  const resolved = path.resolve(file);
+  assertNotInT3Userdata(resolved);
+  if (!fs.existsSync(resolved)) writePrivateFile(resolved, "", ops);
+  fs.appendFileSync(resolved, text);
+};
+
+/**
+ * Shifts `file` to `file.1`, `file.1` to `file.2`, and so on, deleting only the one exact name beyond `keep`.
+ * Never recursive, never a pattern: this bounds a log's disk use and touches nothing else.
+ */
+export const rotateFiles = (file: string, keep: number) => {
+  const resolved = path.resolve(file);
+  assertNotInT3Userdata(resolved);
+  fs.rmSync(`${resolved}.${keep}`, { force: true });
+  for (let n = keep - 1; n >= 1; n -= 1) {
+    if (fs.existsSync(`${resolved}.${n}`))
+      fs.renameSync(`${resolved}.${n}`, `${resolved}.${n + 1}`);
+  }
+  fs.renameSync(resolved, `${resolved}.1`);
 };
 
 export const defaultMonitorHome = (env: Readonly<Record<string, string | undefined>>) =>

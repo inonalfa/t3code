@@ -76,7 +76,7 @@ export const readToken = (env: Env, now: Date = new Date()): string => {
 
 const STRICT_ENVIRONMENT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 
-export const parseConfig = (env: Env, cwd: string): CliConfig => {
+export const parseConfig = (env: Env, cwd: string, now: Date = new Date()): CliConfig => {
   const url = assertSafeMcpUrl(env.T3_MONITOR_MCP_URL ?? "");
   const projectIds = list(env.T3_MONITOR_PROJECT_IDS);
   if (projectIds.length === 0) {
@@ -102,7 +102,7 @@ export const parseConfig = (env: Env, cwd: string): CliConfig => {
   const notifyRaw = env.T3_MONITOR_NOTIFY_FILE;
   return {
     mcpUrl: url.toString(),
-    token: readToken(env),
+    token: readToken(env, now),
     stateFile,
     notifyFile:
       notifyRaw === "-"

@@ -239,31 +239,87 @@ hourly watch if it was paused. Nothing in T3, the board or this repo changes eit
 source supplies it. The first live `events/poll` transition, as opposed to a baseline or reconcile, has not been
 observed on a real server.
 
+### What has and has not been shown
+
+| Evidence                                                                                                                                                                                                                                                                                                                                                        | Status                                                                                               |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| One isolated, one-project pilot made bounded polls, a restart-resumed reconcile of 10 threads, and recorded two native `source: event` notices (a completion and a failure) that an independent read of T3 matched; the feed accepted both with no rejects or duplicates; readiness, after a refresh, showed contact, no blockers and active mode hard-disabled | **owner-verified, bounded.** It shows poll, restart, reconcile, feed and readiness work for that run |
+| Uninterrupted operation over time; approved ownership; a full Shadow join of run events to board items; run-to-head evidence for pull requests; delivery of any notice; production use                                                                                                                                                                          | **not shown**                                                                                        |
+
+Continuous observation (reading and recording) is a different thing from autonomous action (starting, messaging or
+changing anything) and from a complete Shadow mapping. This package does only the first, and reports the others as unresolved.
+
 ### One-shot manual pilot (bounded, not scheduled)
 
-`pilot/one-shot.ps1` is the only thing meant to touch a real server, and only when you run it. It watches **one**
-allowlisted project, makes a few `--once` polls, runs the feed and the readiness report, and prints counts and
-labels only. It never opens your credential (the monitor reads it through its own checks), sends nothing, schedules
-nothing, and writes only inside a fresh user-only directory it creates through the shared guard (which refuses
-`.t3/userdata` and any git worktree).
+`pilot/one-shot.ps1` watches **one** allowlisted project through a few `--once` polls, then the feed, readiness and an
+evidence check, in a fresh user-only directory. It never opens your credential (the monitor reads it through its own
+checks), sends nothing, schedules nothing, **deletes nothing**, changes nothing in your PowerShell session (variables exist
+only in the child processes), and prints labels and counts only: no ids, titles, URLs or paths.
 
 ```powershell
 cd tools\alfa-control-tower\pilot
 .\one-shot.ps1 -McpUrl https://HOST/mcp -EnvironmentId ENV-UUID -ProjectId PROJECT-ID `
-  -CredentialFile C:\path\to\your\existing\credential.json -DryRun      # validate and print the plan
+  -CredentialFile C:\path\to\your\existing\credential.json -DryRun    # checks inputs and the target; writes nothing
 .\one-shot.ps1 -McpUrl https://HOST/mcp -EnvironmentId ENV-UUID -ProjectId PROJECT-ID `
   -CredentialFile C:\path\to\your\existing\credential.json -Polls 3 -WaitSeconds 60
 ```
 
-- Run it while something real happens in that project (an agent finishes, fails or asks for approval). Poll 1 is a
-  baseline; only later polls can see a transition. Strict mode is on: a bare token, or an environment id that is not the
-  UUID, is refused before anything runs.
-- **Share only its printed evidence block.** It holds counts (`from_events_poll` versus `from_reconcile`), kinds, the
-  feed's accepted/retained/rejected counts and the readiness labels. It prints no ids, titles, URLs or credential data.
-- **Read the result strictly.** `RESULT: UNVERIFIED` means no `events/poll` transition was recorded: a baseline and a
-  reconcile prove contact, not that live transitions work. A recorded transition is one data point, not production evidence.
-- **Rollback.** `-Cleanup` deletes the run directory, or delete it yourself; it holds thread ids, so keep it private.
-  Nothing else changed. Pass `-Cleanup` only after you have copied the evidence block.
+- **Exit codes.** `0` verified, `10` unverified (healthy, but no proven live transition), `20` error, `2` a refused input.
+  A scheduler or a person can tell "broken" from "quiet" from "proven".
+- **What verified means.** A transition counts only if every poll recorded contact (exit 0, health ok, no failures, all three
+  cursors, and `lastPollOkAt` inside that poll), and a **verified `source: event` notice from a poll after the baseline** that
+  happened after the baseline appears in the feed under the same id. A count of event notices alone is nothing. A gap, a
+  duplicated notice, a rejected or held line, a malformed line, a missing log after verified contact, or a stale or blocked
+  readiness each stops it short of "verified"; most are errors, and no event at all is "unverified".
+- **Where things are kept.** `poll-N/` holds that poll's stderr (`monitor.log`, UTF-8), the monitor state as it stood after it,
+  and the notices it appended; nothing is overwritten. The same explicit paths go to the monitor, feed and readiness.
+  The run directory holds thread ids: keep it private, and delete it yourself when finished.
+- **The target directory.** It is refused (and `-DryRun` says so, writing nothing) if it is, resolves into or is reached
+  through a link, junction or short name of T3's own data (`.t3/userdata`, a custom `T3CODE_HOME`), a git worktree, or
+  anywhere other than where it appears to be.
+
+### Continuous supervised observation (prepared, not activated)
+
+`src/pilot-supervisor-cli.ts` runs the same read-only path on a timer **that you start and stop by hand**. Nothing here
+installs a service, creates a scheduled task, starts a process on its own, or is wired to anything. It is strict-mode only
+(checked credential file, environment UUID, exactly one project) and refuses a bare token.
+
+```powershell
+cd tools\alfa-control-tower
+node src/pilot-supervisor-cli.ts start  --dir C:\path\to\a\new\private\dir --mcp-url https://HOST/mcp `
+  --environment ENV-UUID --project PROJECT-ID --credential-file C:\path\to\your\existing\credential.json
+node src/pilot-supervisor-cli.ts status --dir C:\path\to\that\dir      # sanitized: state, counts, last readiness
+node src/pilot-supervisor-cli.ts stop   --dir C:\path\to\that\dir      # ends after the current tick
+```
+
+Defaults are conservative: a tick every 60 s (floor 30 s), a run of at most 8 hours (then you restart it), exponential
+backoff from 30 s to 15 minutes on a failing tick, and a stop after 10 failures in a row. Exit codes: `0` stopped or finished
+healthy, `2` bad configuration, `3` halted (credential rejected or expired, or the server refused the protocol), `4` too
+many failures or a failed last tick, `5` another supervisor holds the directory.
+
+- **Each tick** runs one monitor cycle, the feed, and readiness, then appends a counts-and-labels audit line and sleeps; it
+  never spins. A tick succeeds only if the cycle reached the server and the feed ran.
+- **Health and freshness** come from the last successful poll, not from the process running; readiness blocks on a stale
+  monitor or feed, a recent failed cycle, missing cursors, an unresolved ask older than 48 hours, or a credential problem.
+- **Auth expiry.** The monitor halts (exit 3) when the credential is rejected or expired, and the supervisor stops with it;
+  renew with `auth-cli login` and start again. It does not retry a dead credential.
+- **Gaps.** A server restart or a full buffer is a gap: the monitor re-reads thread states, records a gap notice, and the
+  supervisor carries on.
+- **One writer.** A pid lock per directory, plus the monitor's own state lock and the feed's cursor lock. An existing
+  directory is reused only if a supervisor ran in it, so a restart resumes the same state: saved cursor, dedupe by notice id,
+  no reprocessing. A stale lock from a dead process is replaced.
+- **Bounded disk.** Rotation by size for the audit and monitor logs, and for the notice log (only once the feed has read all of
+  it, so no event is lost), keeping three old files each.
+- **Local only.** Notices go to a local file; the audit file is counts only. Nothing is sent, and there is no Make write.
+- **Stop.** `stop` (or Ctrl+C) ends it after the current tick, releases the lock and clears its request. A `stop` left behind
+  does not stop the next `start`.
+- **Status.** `crashed_or_killed` means the status says running but no live process holds the lock.
+
+**Opt-in scheduler plan (not installed).** If, after review and your explicit say-so, you want it to run unattended: create one
+Task Scheduler task you own, per-user and not elevated, whose action is the `start` command above with `--max-runtime-minutes`
+set a little under the task's repeat interval and "do not start a new instance if one is running" selected. Its trigger is
+yours to choose; it needs no new privilege and no credential beyond the one file. To stop it, disable the task and run `stop`.
+Keep the hourly watch running throughout: the supervisor sends nothing, so the two cannot double a notice.
 
 ### Runbook: what to do, in order
 
@@ -280,8 +336,7 @@ cd tools\alfa-control-tower\pilot
 5. **Replay.** Re-running the feed or the monitor, copying or rotating the log, or restoring older state never double counts:
    every notice has a stable id and the feed dedupes by it, and it re-reads from the start if the log is replaced or rewritten.
 6. **Freshness and clock.** `readiness-cli --max-age-min N` blocks on a stale monitor or feed. An event more than five
-   minutes ahead of the local clock is held, then dropped after a day. A `blocked` run nobody followed for 48 hours is no
-   longer shown to the preflight (the feed counts it in `staleBlockedOmitted`); the evidence is kept.
+   minutes ahead of the local clock is held, then dropped after a day. A `blocked` run is never dropped for age: if a thread's LATEST evidence is a blocked run older than 48 hours, it stays in the output (so an older `pending` cannot resurface), the feed counts it in `staleBlockedThreads`, and readiness blocks on it (`blocked_run_unresolved_over_limit`) until a newer verified state arrives.
 7. **Credential expiry.** About 30 days, no refresh. Readiness notes under 3 days left; at expiry the monitor halts with
    `monitor_auth_required`. Renew with `auth-cli login` (which ends the old token), or revoke with `auth-cli logout`.
 8. **No duplicate notices.** The pilot sends none. Keep the hourly watch as the fallback; if the pilot's output is later bridged

@@ -50,6 +50,8 @@ export interface MonitorDeps {
 
 export interface CycleResult {
   readonly halted: boolean;
+  /** True only when every poll (and any due reconcile) completed: not halted, not a transient failure. */
+  readonly ok: boolean;
   readonly delayMs: number;
 }
 
@@ -101,6 +103,7 @@ export const createMonitor = (deps: MonitorDeps) => {
   let stateReset = state.stateReset;
   let dropped = state.droppedNotifications;
   let lastReconcileAt = state.lastReconcileAt;
+  let lastPollOkAt = state.lastPollOkAt;
   const counters = { duplicates: 0, skipped: 0, stale: 0, gaps: 0 };
 
   const persist = () => {
@@ -117,6 +120,7 @@ export const createMonitor = (deps: MonitorDeps) => {
       stateReset,
       droppedNotifications: dropped,
       lastReconcileAt,
+      lastPollOkAt,
       health,
     };
     store.save(state);
@@ -540,7 +544,7 @@ export const createMonitor = (deps: MonitorDeps) => {
 
   /** One pass over the three event types, then reconciliation if one is due. */
   const cycle = async (): Promise<CycleResult> => {
-    if (health.status === "halted") return { halted: true, delayMs: config.maxPollMs };
+    if (health.status === "halted") return { halted: true, ok: false, delayMs: config.maxPollMs };
     try {
       if (stateReset) {
         stateReset = false;
@@ -558,6 +562,8 @@ export const createMonitor = (deps: MonitorDeps) => {
         gap ||= polled.gap;
         nextPollMs = Math.min(nextPollMs, polled.nextPollMs);
       }
+      // Every poll succeeded: this, not the process having run, is contact with the server.
+      lastPollOkAt = now().toISOString();
       const due =
         lastReconcileAt === null ||
         now().getTime() - Date.parse(lastReconcileAt) >= config.reconcileIntervalMs;
@@ -576,17 +582,18 @@ export const createMonitor = (deps: MonitorDeps) => {
       await flush();
       return {
         halted: false,
+        ok: true,
         delayMs: Math.min(config.maxPollMs, Math.max(config.minPollMs, nextPollMs)),
       };
     } catch (error) {
       if (!(error instanceof McpFailure)) throw error;
       if (error.kind === "auth") {
         await halt("monitor_auth_required", error);
-        return { halted: true, delayMs: config.maxPollMs };
+        return { halted: true, ok: false, delayMs: config.maxPollMs };
       }
       if (error.kind === "protocol") {
         await halt("monitor_protocol_error", error);
-        return { halted: true, delayMs: config.maxPollMs };
+        return { halted: true, ok: false, delayMs: config.maxPollMs };
       }
       const failures = health.consecutiveFailures + 1;
       const degraded = failures >= config.degradedAfterFailures;
@@ -603,7 +610,7 @@ export const createMonitor = (deps: MonitorDeps) => {
       persist();
       await flush();
       log.warn("cycle_failed", { code: error.code, failures });
-      return { halted: false, delayMs: backoffDelay(failures, config.backoff, random) };
+      return { halted: false, ok: false, delayMs: backoffDelay(failures, config.backoff, random) };
     }
   };
 

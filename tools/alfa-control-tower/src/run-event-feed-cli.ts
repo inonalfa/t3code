@@ -19,7 +19,7 @@ import {
   parseFeedState,
   scopeFrom,
   scopeKeyOf,
-  currentEvents,
+  staleBlockedThreads,
   toEventsFile,
   type FeedState,
   type IngestReport,
@@ -302,15 +302,14 @@ const finish = (
   options: FeedOptions,
 ) => {
   const ops = options.ops ?? realOps;
-  const shown = currentEvents(state, options.now);
-  if (shown.staleBlockedOmitted > 0)
-    notes.push(`stale_blocked_omitted:${shown.staleBlockedOmitted}`);
+  const stale = staleBlockedThreads(state.events, options.now);
+  if (stale > 0) notes.push(`stale_blocked_unresolved:${stale}`);
   if (write) {
     // Output first, state second: a crash in between replays the same lines to the same ids.
     const writeOptions = { allowInsideGitWorktree: options.synthetic };
     writePrivateFile(
       options.paths.out,
-      `${JSON.stringify(toEventsFile(shown.events, options.synthetic))}\n`,
+      `${JSON.stringify(toEventsFile(state.events, options.synthetic))}\n`,
       ops,
       writeOptions,
     );
@@ -338,8 +337,7 @@ const finish = (
     ingest: report,
     events: {
       retained: state.events.length,
-      shownToPreflight: shown.events.length,
-      staleBlockedOmitted: shown.staleBlockedOmitted,
+      staleBlockedThreads: stale,
       heldForClockSkew: state.held.length,
       lastEventAt: state.lastEventAt,
       lastIngestAt: state.lastIngestAt,
@@ -394,8 +392,14 @@ export const runFeedCli = (
   const home = env.ALFA_CONTROL_TOWER_HOME ?? path.join(os.homedir(), ".alfa-control-tower");
   const result = runFeedOnce({
     paths: {
+      // Flag, then the monitor's own variable for its log, then the default.
       source: path.resolve(
-        values.source ?? path.join(defaultMonitorHome(env), "notifications.jsonl"),
+        values.source ??
+          (env.T3_MONITOR_NOTIFY_FILE !== undefined &&
+          env.T3_MONITOR_NOTIFY_FILE !== "" &&
+          env.T3_MONITOR_NOTIFY_FILE !== "-"
+            ? env.T3_MONITOR_NOTIFY_FILE
+            : path.join(defaultMonitorHome(env), "notifications.jsonl")),
       ),
       state: path.resolve(values.state ?? path.join(home, "feed-state.json")),
       out: path.resolve(values.out ?? path.join(home, "events.json")),

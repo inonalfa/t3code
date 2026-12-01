@@ -284,17 +284,31 @@ export const ingestLines = (
 };
 
 /** The file the Shadow preflight reads. Only plain facts; the schema has no place for free text. */
-/** A "blocked" nobody has followed for this long is stale: it is no longer a current ask. */
+/** How long a thread's latest evidence may be a "blocked" before it is reported as an unresolved, stale ask. */
 export const BLOCKED_STALE_MS = 48 * 3_600_000;
 
-/** What the preflight should see now: the retained events, less any blocked run that has gone stale. */
-export const currentEvents = (state: FeedState, now: Date) => {
-  const events = state.events.filter(
-    (event) =>
-      event.runState !== "blocked" ||
-      now.getTime() - Date.parse(event.occurredAt) <= BLOCKED_STALE_MS,
-  );
-  return { events, staleBlockedOmitted: state.events.length - events.length };
+/**
+ * Threads whose LATEST evidence is a blocked run older than the limit. Such a run is never dropped: dropping
+ * it would let an older "pending" for the same thread become the latest state and move a task. It stays in
+ * the output, where the preflight keeps reporting it, and is counted here so readiness can say so. A newer
+ * verified state for the thread supersedes it, and an event ahead of the clock is never stale.
+ */
+export const staleBlockedThreads = (events: ReadonlyArray<RunEvent>, now: Date): number => {
+  const latest = new Map<string, RunEvent>();
+  for (const event of events) {
+    const previous = latest.get(event.threadId);
+    if (previous === undefined || byTime(previous, event) < 0) latest.set(event.threadId, event);
+  }
+  let count = 0;
+  for (const event of latest.values()) {
+    if (
+      event.runState === "blocked" &&
+      now.getTime() - Date.parse(event.occurredAt) > BLOCKED_STALE_MS
+    ) {
+      count += 1;
+    }
+  }
+  return count;
 };
 
 export const toEventsFile = (events: ReadonlyArray<RunEvent>, synthetic: boolean) => ({

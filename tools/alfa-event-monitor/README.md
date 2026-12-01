@@ -10,7 +10,7 @@ dependencies and does not touch `pnpm-lock.yaml`.
 ```sh
 cd tools/alfa-event-monitor
 npm test          # node --test, Node >= 24, no install step
-npm run once      # one poll cycle, for a scheduler; exit 0 ok, 2 bad config, 3 halted
+npm run once      # one poll cycle, for a scheduler; exit 0 ok, 2 bad config, 3 halted, 4 cycle failed (unreachable)
 npm start         # loop until SIGINT/SIGTERM or a halt
 ```
 

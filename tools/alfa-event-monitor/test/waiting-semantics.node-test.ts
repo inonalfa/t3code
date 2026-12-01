@@ -256,6 +256,7 @@ describe("state written by the earlier version", () => {
     stateReset: false,
     droppedNotifications: 0,
     lastReconcileAt: null,
+    lastPollOkAt: null,
     health: { status: "ok", consecutiveFailures: 0, haltedReason: null },
   });
 

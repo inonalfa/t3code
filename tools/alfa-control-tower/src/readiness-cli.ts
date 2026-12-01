@@ -9,7 +9,7 @@ import {
   defaultCredentialFile,
 } from "../../alfa-event-monitor/src/credential-store.ts";
 import { defaultMonitorHome } from "../../alfa-event-monitor/src/private-file.ts";
-import { parseFeedState } from "./run-event-feed.ts";
+import { parseFeedState, staleBlockedThreads } from "./run-event-feed.ts";
 import { ENVIRONMENT_ID, parseRunEvents } from "./shadow-input.ts";
 import { LIVE_ACTIVE_ENABLED } from "./tower.ts";
 
@@ -21,7 +21,7 @@ Opens no socket, starts no process, writes nothing. Exit 0 ready, 2 not ready, 1
   --environment ID        T3 environment id the monitor watches (lowercase UUID)
   --mcp-url URL           the MCP endpoint the credential is for
   --credential-file PATH  default: $T3_MONITOR_CREDENTIAL_FILE, else <monitor home>/credential.json
-  --monitor-state PATH    default: <monitor home>/state.json
+  --monitor-state PATH    default: $T3_MONITOR_STATE_FILE, else <monitor home>/state.json
   --feed-state PATH       default: <home>/feed-state.json
   --events PATH           default: <home>/events.json
   --max-age-min N         a monitor or feed older than this is stale (default 30)
@@ -58,6 +58,9 @@ const ageMin = (iso: unknown, now: Date) =>
   typeof iso === "string" && Number.isFinite(Date.parse(iso))
     ? Math.max(0, Math.round((now.getTime() - Date.parse(iso)) / 60_000))
     : null;
+
+const nonEmpty = (value: string | undefined): string | undefined =>
+  value === undefined || value === "" ? undefined : value;
 
 export interface ReadinessInput {
   readonly environmentId: string;
@@ -97,6 +100,10 @@ export const buildReadiness = (input: ReadinessInput) => {
     const cursors = isRecord(state.cursors) ? Object.values(state.cursors) : [];
     const established = cursors.filter((cursor) => typeof cursor === "string").length;
     const reconcileAge = ageMin(state.lastReconcileAt, now);
+    // Contact is when every poll last succeeded, not when the process last ran or a reconcile was due.
+    const pollAge = ageMin(state.lastPollOkAt, now);
+    const failures =
+      typeof health.consecutiveFailures === "number" ? health.consecutiveFailures : 0;
     const sameEnvironment = state.environmentId === input.environmentId;
     monitor = {
       state: "present",
@@ -110,6 +117,7 @@ export const buildReadiness = (input: ReadinessInput) => {
           : null,
       cursorsEstablished: established,
       lastReconcileAgeMin: reconcileAge,
+      lastPollOkAgeMin: pollAge,
       undeliveredNotifications: Array.isArray(state.outbox) ? state.outbox.length : null,
       deadLetters: Array.isArray(state.deadLetters) ? state.deadLetters.length : null,
       stateWasReset: state.stateReset === true,
@@ -117,9 +125,24 @@ export const buildReadiness = (input: ReadinessInput) => {
     if (!sameEnvironment) blockers.push("monitor_state_is_for_another_environment");
     if (health.status === "halted") blockers.push("monitor_halted");
     else if (health.status === "degraded") blockers.push("monitor_degraded");
-    if (reconcileAge !== null && reconcileAge > input.maxAgeMin) blockers.push("monitor_stale");
+    if (pollAge === null) blockers.push("monitor_poll_time_unknown_run_the_monitor");
+    if (
+      (pollAge !== null && pollAge > input.maxAgeMin) ||
+      (reconcileAge !== null && reconcileAge > input.maxAgeMin)
+    ) {
+      blockers.push("monitor_stale");
+    }
+    // A failed cycle is never "ok" because the process exited or the stored status is still ok.
+    if (failures > 0) blockers.push("monitor_recent_cycle_failed");
+    if (established < 3) blockers.push("monitor_cursors_incomplete");
     if (state.stateReset === true) notes.push("monitor_state_was_reset_threads_rebaselined");
-    contact = sameEnvironment && established > 0 && reconcileAge !== null && health.status === "ok";
+    contact =
+      sameEnvironment &&
+      established >= 3 &&
+      pollAge !== null &&
+      pollAge <= input.maxAgeMin &&
+      health.status === "ok" &&
+      failures === 0;
   } else {
     blockers.push(
       monitorRaw.status === "absent" ? "monitor_never_ran" : "monitor_state_unreadable",
@@ -147,6 +170,10 @@ export const buildReadiness = (input: ReadinessInput) => {
         lastIngestAgeMin: age,
       };
       if (age !== null && age > input.maxAgeMin) blockers.push("feed_stale");
+      const staleBlocked = staleBlockedThreads(parsed.events, now);
+      feed = { ...feed, staleBlockedThreads: staleBlocked };
+      // An ask nobody answered for too long is a standing problem, not a quiet state: say so every time.
+      if (staleBlocked > 0) blockers.push("blocked_run_unresolved_over_limit");
     }
   } else blockers.push(feedRaw.status === "absent" ? "feed_never_ran" : "feed_state_unreadable");
 
@@ -250,7 +277,12 @@ export const runReadinessCli = (
     credentialFile: path.resolve(
       values["credential-file"] ?? env.T3_MONITOR_CREDENTIAL_FILE ?? defaultCredentialFile(env),
     ),
-    monitorState: path.resolve(values["monitor-state"] ?? path.join(monitorHome, "state.json")),
+    // Flag, then the monitor's own variable, then the default: the same file the monitor was told to use.
+    monitorState: path.resolve(
+      values["monitor-state"] ??
+        nonEmpty(env.T3_MONITOR_STATE_FILE) ??
+        path.join(monitorHome, "state.json"),
+    ),
     feedState: path.resolve(values["feed-state"] ?? path.join(home, "feed-state.json")),
     events: path.resolve(values.events ?? path.join(home, "events.json")),
     maxAgeMin,
