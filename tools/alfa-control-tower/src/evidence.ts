@@ -29,7 +29,10 @@ export type TurnReport =
   | "turn_cancelled"
   | "recovered"
   | "pending_subagents"
-  | "waiting_for_input";
+  | "waiting_for_input"
+  | "waiting_on_background"
+  | "waiting_unclassified"
+  | "waiting_ended";
 
 const TURN_REPORTS: ReadonlySet<string> = new Set<TurnReport>([
   "turn_completed",
@@ -39,6 +42,9 @@ const TURN_REPORTS: ReadonlySet<string> = new Set<TurnReport>([
   "recovered",
   "pending_subagents",
   "waiting_for_input",
+  "waiting_on_background",
+  "waiting_unclassified",
+  "waiting_ended",
 ]);
 
 export interface MonitorEvidence {
@@ -47,6 +53,15 @@ export interface MonitorEvidence {
   readonly threadId: string;
   readonly projectId: string;
   readonly occurredAt: string;
+  /**
+   * Whether the notice rests on T3's own record of an open approval or question: a `needs_input`
+   * event, or a thread read's pending-request count. A bare "waiting" is not one.
+   */
+  readonly explicitRequest: boolean;
+  /** A request ended with an answer, or a read saw the thread running again. */
+  readonly resumed: boolean;
+  /** For background waiting, what T3's own fields said held the thread; null otherwise. */
+  readonly waitBasis: string | null;
 }
 
 /**
@@ -74,9 +89,25 @@ export const parseMonitorNotification = (
   if (typeof n.occurredAt !== "string" || !Number.isFinite(Date.parse(n.occurredAt))) {
     return { ok: false, reason: "bad_time" };
   }
+  const detail = isRecord(n.detail) ? n.detail : {};
+  const basis = detail.requestBasis;
+  // A notice from before requestBasis existed counts only if an event raised it (it names the request kind).
+  const explicitRequest =
+    n.kind === "waiting_for_input" &&
+    (basis === "needs_input_event" ||
+      basis === "pending_request_count" ||
+      (basis === undefined && n.source === "event" && typeof detail.requestKind === "string"));
+  const resumed =
+    n.kind === "waiting_ended" &&
+    (detail.resolution === "resolved" || detail.resolution === "observed_running");
+  const waitBasis =
+    n.kind === "waiting_on_background" && typeof detail.basis === "string" ? detail.basis : null;
   return {
     ok: true,
     evidence: {
+      explicitRequest,
+      resumed,
+      waitBasis,
       notificationId: n.id,
       kind: n.kind as TurnReport,
       threadId: n.threadId,

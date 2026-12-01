@@ -10,7 +10,7 @@ dependencies and does not touch `pnpm-lock.yaml`.
 ```sh
 cd tools/alfa-event-monitor
 npm test          # node --test, Node >= 24, no install step
-npm run once      # one poll cycle, for a scheduler; exit 0 ok, 2 bad config, 3 halted
+npm run once      # one poll cycle, for a scheduler; exit 0 ok, 2 bad config, 3 halted, 4 cycle failed (unreachable)
 npm start         # loop until SIGINT/SIGTERM or a halt
 ```
 
@@ -33,17 +33,20 @@ npm start         # loop until SIGINT/SIGTERM or a halt
 No milestone says whether a task's goal was met, so the monitor never claims it. Every
 notification carries `taskSuccessVerified: false`.
 
-| `kind`                                            | Meaning                                                                                                       |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `turn_completed`                                  | The agent's turn ended without error and nothing is pending. **Not** "the task succeeded".                    |
-| `pending_subagents`                               | The turn ended but background tasks (subagents, commands, monitors) are still open. Not done.                 |
-| `turn_failed` (alert)                             | The run failed.                                                                                               |
-| `waiting_for_input` (attention)                   | The agent waits on a person's answer or approval. Not a failure.                                              |
-| `turn_interrupted`, `turn_cancelled`              | Stopped by someone or something.                                                                              |
-| `recovered`                                       | A run completed after an earlier failure on the same thread.                                                  |
-| `monitor_gap_reconciled`                          | Events may have been missed; states were re-read. Individual changes are reported as their own notifications. |
-| `monitor_degraded` / `monitor_recovered`          | The server was unreachable for a while / is back.                                                             |
-| `monitor_auth_required`, `monitor_protocol_error` | The monitor stopped. A person must act.                                                                       |
+| `kind`                                            | Meaning                                                                                                                  |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `turn_completed`                                  | The agent's turn ended without error and nothing is pending. **Not** "the task succeeded".                               |
+| `pending_subagents`                               | The turn ended but background tasks (subagents, commands, monitors) are still open. Not done.                            |
+| `turn_failed` (alert)                             | The run failed.                                                                                                          |
+| `waiting_for_input` (attention)                   | An approval or question is **open**, from a `needs_input` event or a thread read's `pendingRequestCount`. Not a failure. |
+| `waiting_on_background` (info)                    | Status `waiting` with no open request, held by a thread wait, awaited tasks or a PR watch. No person is asked.           |
+| `waiting_unclassified` (info)                     | Status `waiting`, no open request, no stated reason. No person is confirmed; no action.                                  |
+| `waiting_ended` (info)                            | An open request was answered, or a read sees the thread running again.                                                   |
+| `turn_interrupted`, `turn_cancelled`              | Stopped by someone or something.                                                                                         |
+| `recovered`                                       | A run completed after an earlier failure on the same thread.                                                             |
+| `monitor_gap_reconciled`                          | Events may have been missed; states were re-read. Individual changes are reported as their own notifications.            |
+| `monitor_degraded` / `monitor_recovered`          | The server was unreachable for a while / is back.                                                                        |
+| `monitor_auth_required`, `monitor_protocol_error` | The monitor stopped. A person must act.                                                                                  |
 
 Fields: `id, kind, severity (info|attention|alert), environmentId, threadId, projectId, runId, title,
 summary, occurredAt, source (event|reconcile|monitor), verified, taskSuccessVerified, detail`.
@@ -93,41 +96,106 @@ confirm it on first contact (see the checklist below).
   sent only to the configured origin, with redirects refused. Logs are one JSON line per event
   with named fields only: ids, counts and short codes. They never contain thread titles, message
   text, response bodies or the token (also redacted by value and by `Bearer …` shape).
-- **Never writes to T3.** The state file may not live under `.t3/userdata`. The default is
-  `./.alfa-event-monitor/state.json` (mode 0600, replaced atomically).
+- **Never writes to T3.** Every writer (state, log, credential, cursor, output) refuses `.t3/userdata` at any depth, through symlinks and junctions, in any case or Windows name form, and the folder a custom `T3CODE_HOME` names, before it creates anything.
+  The default state file is `./.alfa-event-monitor/state.json` (mode 0600, replaced atomically).
 - **URL.** `https`, or `http` on `localhost`/`127.0.0.1`, ending `/mcp`, no embedded credentials.
 
 ## Configuration
 
-| Variable                                     | Required | Default                                                           |
-| -------------------------------------------- | -------- | ----------------------------------------------------------------- |
-| `T3_MONITOR_MCP_URL`                         | yes      | — `https://<environment-address>/mcp`                             |
-| `T3_MONITOR_TOKEN_FILE` / `T3_MONITOR_TOKEN` | one      | — (file preferred)                                                |
-| `T3_MONITOR_PROJECT_IDS`                     | yes      | — comma-separated, no default scope                               |
-| `T3_MONITOR_ENVIRONMENT_ID`                  | yes      | — a label; keys dedupe and state                                  |
-| `T3_MONITOR_EXCLUDE_THREAD_IDS`              | no       | none                                                              |
-| `T3_MONITOR_STATE_FILE`                      | no       | `./.alfa-event-monitor/state.json`                                |
-| `T3_MONITOR_NOTIFY_FILE`                     | no       | `notifications.jsonl` beside the state file; `-` writes to stdout |
-| `T3_MONITOR_RECONCILE_MS`                    | no       | 300000 (min 30000)                                                |
-| `T3_MONITOR_MIN_POLL_MS` / `MAX_POLL_MS`     | no       | 5000 / 120000 (the server's `nextPollMs` hint is clamped to this) |
-| `T3_MONITOR_DEGRADED_AFTER`                  | no       | 5 consecutive failures                                            |
+| Variable                                     | Required | Default                                                                          |
+| -------------------------------------------- | -------- | -------------------------------------------------------------------------------- |
+| `T3_MONITOR_MCP_URL`                         | yes      | — `https://<environment-address>/mcp`                                            |
+| `T3_MONITOR_CREDENTIAL_FILE`                 | one of   | `<monitor home>/credential.json` from `auth-cli login` (preferred)               |
+| `T3_MONITOR_TOKEN_FILE` / `T3_MONITOR_TOKEN` | one of   | — a token you manage yourself                                                    |
+| `T3_MONITOR_PROJECT_IDS`                     | yes      | — comma-separated, no default scope                                              |
+| `T3_MONITOR_ENVIRONMENT_ID`                  | yes      | — keys dedupe and state; use the environment UUID (see the control tower README) |
+| `T3_MONITOR_STRICT`                          | no       | `1` refuses a bare token and a non-UUID environment id (pilot mode)              |
+| `T3_MONITOR_EXCLUDE_THREAD_IDS`              | no       | none                                                                             |
+| `T3_MONITOR_STATE_FILE`                      | no       | `./.alfa-event-monitor/state.json`                                               |
+| `T3_MONITOR_NOTIFY_FILE`                     | no       | `notifications.jsonl` beside the state file; `-` writes to stdout                |
+| `T3_MONITOR_RECONCILE_MS`                    | no       | 300000 (min 30000)                                                               |
+| `T3_MONITOR_MIN_POLL_MS` / `MAX_POLL_MS`     | no       | 5000 / 120000 (the server's `nextPollMs` hint is clamped to this)                |
+| `T3_MONITOR_DEGRADED_AFTER`                  | no       | 5 consecutive failures                                                           |
 
 One monitor instance watches one environment (the server whose `/mcp` it polls). For another
 machine, run another instance with its own state file and `T3_MONITOR_ENVIRONMENT_ID`.
 
 ## Getting a read-only credential (needs a person)
 
-The monitor does not obtain credentials. A person must:
+`src/auth-cli.ts` runs T3's MCP sign-in as the server implements it (read from
+[`McpOAuth.ts`](../../apps/server/src/auth/McpOAuth.ts)): metadata discovery, dynamic client
+registration, authorization code with PKCE S256, an `iss` check on the redirect, and a token
+exchange. **It never approves anything.** The person opens the printed URL in T3 Code and approves.
 
-1. Open **Settings → Sharing & access** in T3 Code and approve an MCP sign-in as **Read only**.
-2. Put the resulting bearer token in a file readable only by the monitor's user and set
-   `T3_MONITOR_TOKEN_FILE`.
-3. Choose the project ids to watch.
+```sh
+node src/auth-cli.ts discover --mcp-url https://HOST/mcp   # two public GETs; registers nothing
+node src/auth-cli.ts login    --mcp-url https://HOST/mcp   # prints a URL; you approve "Read only"
+node src/auth-cli.ts status   --mcp-url https://HOST/mcp   # usable? days left? never prints the token
+node src/auth-cli.ts logout   --mcp-url https://HOST/mcp   # revokes at the server, deletes the file
+```
 
-Open decision: this repo documents the interactive OAuth approval (PKCE), but no non-interactive
-way to hand its token to a script. `t3 auth session issue` exists, but it mints a general
-environment client session with broader scopes than "Read only", so it is not recommended here and
-was not run. A small PKCE helper run by the owner is the likely answer; it is not part of this MVP.
+What it enforces:
+
+- The server picks the token's scope from what the person approved; the client cannot ask for less.
+  A token whose scope is anything but exactly `orchestration:read` (or that carries a refresh token) is
+  refused, **revoked at the server when it offers revocation**, and never stored.
+- Discovery is refused unless the issuer, resource and every endpoint share the MCP URL's origin, PKCE
+  S256 is offered, the redirect carries `iss`, and the read-only scope is on offer.
+- `software_id` is never sent (the server reserves it for linking another T3 environment).
+- The redirect is received by one single-use listener on `127.0.0.1` (random port), open only while
+  `login` runs. It checks `state` (constant time), `iss` and the Host header before it believes a code
+  or a denial, and reflects nothing back. The authorization code lives 60 seconds on the server.
+- The credential file holds the token, its resource and expiry. It is created empty and locked
+  **before** the token is written: mode 0600 in a 0700 directory on POSIX, and on Windows a protected
+  ACL with one grant to your account (`icacls`, called by absolute path). Every read re-checks the
+  protection, the exact scope, the resource and expiry, and refuses otherwise. It is refused inside any
+  git worktree. A monitor that cannot read it halts with an auth alert instead of retrying.
+- Tokens last about 30 days and cannot be refreshed; renewal is a person approving again.
+
+Set `T3_MONITOR_CREDENTIAL_FILE` (default `<monitor home>/credential.json`, where the monitor home is
+`$ALFA_EVENT_MONITOR_HOME` or `~/.alfa-event-monitor`) and the monitor uses it. Keep
+`T3_MONITOR_STATE_FILE` and `T3_MONITOR_NOTIFY_FILE` in the same directory: a directory this tool
+created is user-only on Windows, so those files inherit that. `T3_MONITOR_TOKEN_FILE` and
+`T3_MONITOR_TOKEN` still work for a token you manage yourself, without these checks.
+
+### Approving on the T3 page
+
+The approval page decides the access level, and the token's scope follows it. Two behaviours matter
+(see `ConnectAgentSurface.logic.ts` and `EnvironmentAuth.consumeMcpApprovalCode`):
+
+- **Typing a pairing code switches the page's level to Auto** unless you have clicked a level yourself. After
+  pasting a code, **click "Read only" yourself** and check the button says **Approve Read only**. If it says
+  Auto, Edits, Supervised or Full, do not approve.
+- A code made with the default scopes (`t3 auth pairing create`) can grant every level, so your click is the only
+  guard: an Auto approval yields a broad token, which this tool refuses and revokes. A code made with
+  `t3 auth pairing create --scope orchestration:read --ttl 5m` can only grant Read only; the page refuses it
+  ("That pairing code cannot grant this access") if the level on the page is anything else, and nothing is issued.
+- With no code, a browser already signed in to T3 Code approves with its own session, and the page defaults to
+  Read only. A code from **Use T3 Code in another app (MCP)** set to Read only names its own level.
+
+### If login fails
+
+`login` prints one JSON result. It contains only fixed labels, booleans, counts and HTTP status numbers: never the
+token, code, state, client id, a URL, a raw response, or any scope name outside T3's own list. It is safe to share.
+
+| `code`                                                                                                                                  | Meaning                                                                                                       |
+| --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `callback_timeout`                                                                                                                      | No redirect arrived. If the page showed an error, the approval was refused there; nothing issued.             |
+| `authorization_access_denied`                                                                                                           | The approval was denied in T3 Code.                                                                           |
+| `token_scope_not_exact_read_only`                                                                                                       | The server issued more than read-only. `diagnostics.scope.shape` says what (for example `read_plus_operate`). |
+| `token_refresh_token_present`                                                                                                           | The server also issued a refresh token, which is not accepted.                                                |
+| `token_access_token_missing`, `token_type_not_bearer`, `token_expires_in_invalid`, `token_scope_absent`, `token_response_not_an_object` | The token response broke the contract in that one way; `diagnostics.fields` shows which field.                |
+| `token_exchange_invalid_grant`, `token_exchange_refused`                                                                                | The token endpoint refused the code; `diagnostics` has the HTTP status and a standard error name.             |
+
+`stage` says where it failed (`discovery`, `registration`, `callback`, `exchange`). For any rejected token,
+`diagnostics.revocation` says whether the issued session was ended (`revoked`), could not be
+(`revocation_failed`, `server_offers_no_revocation`), or did not exist (`no_token_to_revoke`). If it is not `revoked`,
+check **Settings → Sharing & access** and revoke the "ALFA event monitor" client yourself.
+
+Not verified end to end against a live server: this was built from the server source and exercised against a
+synthetic server. A first real attempt found the page defaulting to Auto after a code was pasted (above), which is why
+the failure output is now specific. Run `discover` once against your install; it is read-only and tells you whether the
+real server matches.
 
 ### First-contact checklist
 

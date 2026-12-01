@@ -62,7 +62,7 @@ const str = (value: unknown, fallback = ""): string =>
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
 
 /** Reads a body up to a bound, so a hostile or broken server cannot make the monitor buffer it all. */
-const readCapped = async (response: Response): Promise<string> => {
+export const readCapped = async (response: Response): Promise<string> => {
   const declared = Number(response.headers.get("content-length") ?? "0");
   if (declared > MAX_BODY_BYTES)
     throw new McpFailure("transient", "too_large", "response too large");
@@ -103,6 +103,18 @@ export const makeMcpClient = (options: McpClientOptions): McpClient => {
   let requestId = 0;
 
   const rpc = async (method: string, name: string, params: Json): Promise<Json> => {
+    // A credential that is missing, expired or unsafe will not fix itself: halt, do not retry.
+    let token: string;
+    try {
+      token = options.getToken();
+    } catch (error) {
+      const code = error instanceof Error && "code" in error ? String(error.code) : "";
+      throw new McpFailure(
+        "auth",
+        /^credential_[a-z_]{1,60}$/u.test(code) ? code : "credential_unavailable",
+        "credential unavailable",
+      );
+    }
     let response: Response;
     try {
       response = await options.fetch(options.url, {
@@ -113,7 +125,7 @@ export const makeMcpClient = (options: McpClientOptions): McpClient => {
         headers: {
           accept: "application/json, text/event-stream",
           "content-type": "application/json",
-          authorization: `Bearer ${options.getToken()}`,
+          authorization: `Bearer ${token}`,
           "mcp-method": method,
           "mcp-name": name,
           "mcp-protocol-version": PROTOCOL_VERSION,
@@ -207,8 +219,18 @@ export const makeMcpClient = (options: McpClientOptions): McpClient => {
       status: str(value.status, "unknown"),
       latestRunId: typeof value.latestRunId === "string" ? value.latestRunId : null,
       pendingBackgroundTasks: tasksOf(value.pendingBackgroundTasks),
+      link: typeof value.link === "string" && value.link.length <= 600 ? value.link : null,
+      // A count is a non-negative integer; anything else is "unknown", never a request.
       pendingRequestCount:
-        typeof value.pendingRequestCount === "number" ? value.pendingRequestCount : null,
+        typeof value.pendingRequestCount === "number" &&
+        Number.isSafeInteger(value.pendingRequestCount) &&
+        value.pendingRequestCount >= 0
+          ? value.pendingRequestCount
+          : null,
+      blockedOnThreadWait: value.blockedOnThreadWait === true,
+      watchedPullRequests: Array.isArray(value.pullRequests)
+        ? value.pullRequests.filter((link) => isObject(link) && link.watching === true).length
+        : null,
       snoozed: value.snoozed === true,
       archived: value.archived === true,
       isSubagentChild: value.relationshipToParent === "subagent",

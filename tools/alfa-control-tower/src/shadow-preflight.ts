@@ -50,7 +50,7 @@ const ACTIVE_MODE_BLOCKERS = [
   "mcp_idempotency_is_scoped_to_the_sign_in_session",
   "no_lookup_by_client_request_id_in_t3_mcp",
   "no_real_human_receipt_notification_channel",
-  "no_run_event_source_wired_to_the_events_file",
+  "run_event_feed_not_verified_against_a_live_server",
 ] as const;
 
 const REF = /[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#\d+/gu;

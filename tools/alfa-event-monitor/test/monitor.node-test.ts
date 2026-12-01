@@ -23,6 +23,7 @@ describe("baseline and scope", () => {
       threadId: "t-wait",
       projectId: PROJECT,
       status: "waiting",
+      pendingRequests: 1,
       latestRunId: "run-w",
     });
     env.fake.addThread({
@@ -40,8 +41,11 @@ describe("baseline and scope", () => {
       const args = (call.params.arguments ?? {}) as {
         projectIds?: Array<string>;
         projectId?: string;
+        threadId?: string;
       };
       if (call.method === "events/poll") assert.deepEqual(args.projectIds, [PROJECT]);
+      // A read to classify a waiting thread names a thread; only the in-scope one is ever read.
+      else if (call.name === "t3_thread_read") assert.equal(args.threadId, "t-wait");
       else assert.equal(args.projectId, PROJECT);
     }
     env.fake.assertReadOnly();
@@ -106,7 +110,11 @@ describe("what a milestone means", () => {
     env.fake.inputResolved("t-wait", "req-1", at("10:02:00"));
     await env.monitor.cycle();
     assert.notEqual(env.monitor.thread("t-wait").phase, "waiting_for_input");
-    assert.equal(env.adapter.delivered.length, 2);
+    // The answered request is announced as over, so nothing keeps showing the thread as blocked.
+    assert.deepEqual(
+      env.adapter.delivered.map((n) => n.kind),
+      ["turn_failed", "waiting_for_input", "waiting_ended"],
+    );
   });
 
   it("does not call a turn done while subagents are pending, then says so once they clear", async () => {
@@ -444,6 +452,7 @@ describe("safety", () => {
       threadId: "t1",
       projectId: PROJECT,
       status: "waiting",
+      pendingRequests: 1,
       latestRunId: "run-w",
     });
     await env.monitor.cycle();

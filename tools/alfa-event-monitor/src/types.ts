@@ -60,7 +60,17 @@ export interface ThreadSnapshot {
   readonly status: string;
   readonly latestRunId: string | null;
   readonly pendingBackgroundTasks: ReadonlyArray<BackgroundTask>;
+  /** The thread's own link as the server states it; null when the row has none. */
+  readonly link: string | null;
+  /**
+   * Open approval or question requests, as `t3_thread_read` reports them. `t3_thread_list` does not
+   * carry it, so a list row says null: unknown, never zero.
+   */
   readonly pendingRequestCount: number | null;
+  /** The thread waits for another thread it started. */
+  readonly blockedOnThreadWait: boolean;
+  /** Open pull requests with a watch on them; null when the row does not say. */
+  readonly watchedPullRequests: number | null;
   readonly snoozed: boolean;
   readonly archived: boolean;
   readonly isSubagentChild: boolean;
@@ -109,6 +119,9 @@ export type NotificationKind =
   | "turn_interrupted"
   | "turn_cancelled"
   | "waiting_for_input"
+  | "waiting_on_background"
+  | "waiting_unclassified"
+  | "waiting_ended"
   | "recovered"
   | "monitor_gap_reconciled"
   | "monitor_state_reset"
@@ -170,5 +183,7 @@ export interface PersistedState {
   readonly stateReset: boolean;
   readonly droppedNotifications: number;
   readonly lastReconcileAt: string | null;
+  /** The last time all three event polls succeeded. Process execution alone never sets it. */
+  readonly lastPollOkAt: string | null;
   readonly health: MonitorHealth;
 }

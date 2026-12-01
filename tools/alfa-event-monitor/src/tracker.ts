@@ -187,7 +187,12 @@ export const applyEvent = (previous: ThreadState | undefined, event: Milestone):
 export interface SnapshotEffect {
   readonly state: ThreadState;
   readonly firstSight: boolean;
+  /** A read confirmed an open approval or question that was not already known. */
   readonly becameWaiting: boolean;
+  /** The thread's status is `waiting` but no open request is known: background work, a watch, or unknown. */
+  readonly waitingWithoutRequest: boolean;
+  /** A request an event or an earlier read named is gone, and the thread is running again. */
+  readonly requestEnded: string | null;
   /** A run settled that no event told of. */
   readonly newSettle: { readonly runId: string; readonly outcome: string } | null;
   readonly recovered: boolean;
@@ -219,11 +224,20 @@ export const applySnapshot = (
       : outcome === "completed"
         ? null
         : prev.failedRunId;
-  const openRequests = waiting
-    ? prev.openRequests.length > 0
-      ? prev.openRequests
-      : [`reconciled:${runId ?? snapshot.threadId}`]
-    : [];
+  // `status: "waiting"` also means awaited background work, so it never says a person is asked.
+  // Only a request an event named, or a read's own count of open requests, does. An entry an earlier
+  // version made up from the status alone (`reconciled:`) is dropped, not trusted.
+  const named = prev.openRequests.filter((id) => !id.startsWith("reconciled:"));
+  const requestCount = snapshot.pendingRequestCount;
+  const openRequests = !waiting
+    ? []
+    : requestCount === null
+      ? named
+      : requestCount > 0
+        ? named.length > 0
+          ? named
+          : [`read-confirmed:${runId ?? snapshot.threadId}`]
+        : [];
   const next = withPhase({
     ...prev,
     projectId: snapshot.projectId || prev.projectId,
@@ -237,7 +251,16 @@ export const applySnapshot = (
   return {
     state: next,
     firstSight: previous === undefined,
-    becameWaiting: waiting && prev.phase !== "waiting_for_input",
+    // New when no request was already named by an event or an earlier read, whatever the old phase says.
+    becameWaiting: openRequests.length > 0 && named.length === 0,
+    waitingWithoutRequest: waiting && openRequests.length === 0,
+    requestEnded:
+      previous !== undefined &&
+      named.length > 0 &&
+      openRequests.length === 0 &&
+      RUNNING_STATUSES.has(snapshot.status)
+        ? named[0]!
+        : null,
     newSettle: isNewSettle && previous !== undefined ? { runId, outcome } : null,
     recovered: recovered && previous !== undefined,
     pendingCleared:

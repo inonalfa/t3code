@@ -2,7 +2,7 @@ import * as assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { describe, it } from "node:test";
+import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -593,6 +593,9 @@ describe("thread -> task ownership", () => {
   });
 });
 
+const EMPTY_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "alfa-shadow-home-"));
+after(() => fs.rmSync(EMPTY_HOME, { recursive: true, force: true }));
+
 describe("shadow CLI", () => {
   const withDir = <T>(run: (dir: string) => T): T => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "alfa-shadow-"));
@@ -610,7 +613,12 @@ describe("shadow CLI", () => {
   const run = (argv: ReadonlyArray<string>, env: Record<string, string | undefined> = {}) => {
     let out = "";
     let err = "";
-    const code = runShadowCli(argv, env, { out: (t) => (out += t), err: (t) => (err += t) });
+    // Never the real home: a default path would read whatever a person's own files hold.
+    const code = runShadowCli(
+      argv,
+      { ALFA_CONTROL_TOWER_HOME: EMPTY_HOME, ...env },
+      { out: (t) => (out += t), err: (t) => (err += t) },
+    );
     return {
       code,
       out,

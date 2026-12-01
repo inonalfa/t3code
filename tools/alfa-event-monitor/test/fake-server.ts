@@ -17,6 +17,12 @@ export interface FakeThread {
   snoozed: boolean;
   archived: boolean;
   relationshipToParent: "subagent" | "fork" | null;
+  /** Open approvals or questions. Only a thread read reports it, as on the real server. */
+  pendingRequests: number;
+  blockedOnThreadWait: boolean;
+  pullRequests: Array<{ watching: boolean }>;
+  /** The thread's link as the server states it; omitted from rows when unset. */
+  link?: string;
 }
 
 interface Kept {
@@ -54,6 +60,8 @@ export class FakeT3 {
   /** Caps a thread-list page below what the tool asked for. */
   listLimit: number | null = null;
   redirectModes: Array<string | undefined> = [];
+  /** The bearer token this server accepts; a test that signs in through FakeOAuth sets the issued one. */
+  credential = TOKEN;
 
   #epoch = "e1";
   #seq = 0;
@@ -70,6 +78,9 @@ export class FakeT3 {
       snoozed: false,
       archived: false,
       relationshipToParent: null,
+      pendingRequests: 0,
+      blockedOnThreadWait: false,
+      pullRequests: [],
       ...thread,
     };
     this.threads.set(full.threadId, full);
@@ -123,7 +134,10 @@ export class FakeT3 {
     options: { publish?: boolean; mutate?: boolean; kind?: "user_input" | "approval" } = {},
   ) {
     const thread = this.thread(threadId);
-    if (options.mutate !== false) thread.status = "waiting";
+    if (options.mutate !== false) {
+      thread.status = "waiting";
+      thread.pendingRequests += 1;
+    }
     if (options.publish === false) return;
     this.publish({
       id: `thread.needs_input:${requestId}`,
@@ -141,6 +155,7 @@ export class FakeT3 {
   inputResolved(threadId: string, requestId: string, occurredAt: string) {
     const thread = this.thread(threadId);
     thread.status = "running";
+    thread.pendingRequests = 0;
     this.publish({
       id: `thread.input_resolved:${requestId}`,
       type: "thread.input_resolved",
@@ -218,7 +233,7 @@ export class FakeT3 {
     };
   }
 
-  #snapshot(thread: FakeThread) {
+  #snapshot(thread: FakeThread, detail: boolean) {
     return {
       threadId: thread.threadId,
       projectId: thread.projectId,
@@ -229,7 +244,11 @@ export class FakeT3 {
       snoozed: thread.snoozed,
       archived: thread.archived,
       relationshipToParent: thread.relationshipToParent,
-      pendingRequestCount: thread.status === "waiting" ? 1 : 0,
+      blockedOnThreadWait: thread.blockedOnThreadWait,
+      pullRequests: thread.pullRequests,
+      ...(thread.link === undefined ? {} : { link: thread.link }),
+      // As on the real server: a list row has no count, a thread read does.
+      ...(detail ? { pendingRequestCount: thread.pendingRequests } : {}),
     };
   }
 
@@ -251,7 +270,7 @@ export class FakeT3 {
         isError: false,
         structuredContent: {
           projectId: args.projectId,
-          threads: slice.map((thread) => this.#snapshot(thread)),
+          threads: slice.map((thread) => this.#snapshot(thread, false)),
           nextCursor: start + limit < all.length ? start + limit : null,
           total: all.length,
         },
@@ -263,7 +282,7 @@ export class FakeT3 {
     }
     return {
       isError: false,
-      structuredContent: { thread: this.#snapshot(thread), recentRuns: [], items: [] },
+      structuredContent: { thread: this.#snapshot(thread, true), recentRuns: [], items: [] },
     };
   }
 
@@ -281,7 +300,7 @@ export class FakeT3 {
     this.redirectModes.push(init?.redirect);
     if (String(input) !== URL_) return new Response("wrong origin", { status: 404 });
     if (this.forceStatus !== null) return new Response("", { status: this.forceStatus });
-    if (this.rejectCredential || headers.authorization !== `Bearer ${TOKEN}`) {
+    if (this.rejectCredential || headers.authorization !== `Bearer ${this.credential}`) {
       return new Response('{"error":"invalid_mcp_credential"}', { status: 401 });
     }
     const result =

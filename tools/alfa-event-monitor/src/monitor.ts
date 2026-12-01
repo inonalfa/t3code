@@ -17,6 +17,8 @@ import {
   type ThreadState,
 } from "./types.ts";
 
+const LINK_ENVIRONMENT = /^t3-thread:\/\/v2\/([0-9a-f-]{36})\//u;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const MAX_SEEN = 10_000;
 const MAX_OUTBOX = 500;
 const MAX_PAGES = 20;
@@ -48,6 +50,8 @@ export interface MonitorDeps {
 
 export interface CycleResult {
   readonly halted: boolean;
+  /** True only when every poll (and any due reconcile) completed: not halted, not a transient failure. */
+  readonly ok: boolean;
   readonly delayMs: number;
 }
 
@@ -64,6 +68,9 @@ const SEVERITY: Record<NotificationKind, Severity> = {
   turn_interrupted: "attention",
   turn_cancelled: "attention",
   waiting_for_input: "attention",
+  waiting_on_background: "info",
+  waiting_unclassified: "info",
+  waiting_ended: "info",
   recovered: "info",
   monitor_gap_reconciled: "info",
   monitor_state_reset: "alert",
@@ -96,6 +103,7 @@ export const createMonitor = (deps: MonitorDeps) => {
   let stateReset = state.stateReset;
   let dropped = state.droppedNotifications;
   let lastReconcileAt = state.lastReconcileAt;
+  let lastPollOkAt = state.lastPollOkAt;
   const counters = { duplicates: 0, skipped: 0, stale: 0, gaps: 0 };
 
   const persist = () => {
@@ -112,6 +120,7 @@ export const createMonitor = (deps: MonitorDeps) => {
       stateReset,
       droppedNotifications: dropped,
       lastReconcileAt,
+      lastPollOkAt,
       health,
     };
     store.save(state);
@@ -263,12 +272,17 @@ export const createMonitor = (deps: MonitorDeps) => {
       counters.duplicates += 1;
       return;
     }
+    const wasOpen =
+      milestone.type === "thread.input_resolved" &&
+      threads[milestone.threadId]?.openRequests.includes(milestone.requestId) === true;
     const effect = applyEvent(threads[milestone.threadId], milestone);
     let next = effect.state;
     if (effect.stale) counters.stale += 1;
 
     const snapshot =
-      milestone.type === "thread.input_resolved" ? null : await verify(milestone.threadId);
+      milestone.type === "thread.input_resolved" && !wasOpen
+        ? null
+        : await verify(milestone.threadId);
     if (snapshot !== null) {
       next = withPhase({
         ...next,
@@ -300,6 +314,22 @@ export const createMonitor = (deps: MonitorDeps) => {
         summary: settleSummary(kind, next.pendingTasks),
         ...(effect.stale ? { detail: { late: true } } : {}),
       });
+    } else if (milestone.type === "thread.input_resolved" && wasOpen) {
+      // The request that made the thread "waiting for a person" is over; whoever tracks it must not
+      // keep showing it as open. Only an answered request means the run carries on.
+      enqueue(
+        `${config.environmentId}|${milestone.threadId}|${milestone.requestId}|waiting_ended`,
+        {
+          ...common,
+          kind: "waiting_ended",
+          runId: next.lastRun?.runId ?? null,
+          summary:
+            milestone.resolution === "resolved"
+              ? "The open request was answered. The run continues; not finished."
+              : "The open request ended without an answer. The run's outcome is not known from this.",
+          detail: { resolution: milestone.resolution },
+        },
+      );
     } else if (milestone.type === "thread.needs_input" && !effect.alreadyResolved) {
       enqueue(
         `${config.environmentId}|${milestone.threadId}|${milestone.requestId}|waiting_for_input`,
@@ -308,7 +338,7 @@ export const createMonitor = (deps: MonitorDeps) => {
           kind: "waiting_for_input",
           runId: next.lastRun?.runId ?? null,
           summary: `Waiting for a person (${milestone.kind === "approval" ? "approval" : "answer"}). Not failed.`,
-          detail: { requestKind: milestone.kind },
+          detail: { requestKind: milestone.kind, requestBasis: "needs_input_event" },
         },
       );
     }
@@ -334,7 +364,36 @@ export const createMonitor = (deps: MonitorDeps) => {
             continue;
           }
           listed.add(snapshot.threadId);
-          const effect = applySnapshot(threads[snapshot.threadId], snapshot);
+          // Only the documented link form names its environment. A row that names another one is from
+          // a different server than the one this state belongs to.
+          const linkedEnvironment =
+            snapshot.link === null ? null : LINK_ENVIRONMENT.exec(snapshot.link)?.[1];
+          if (
+            linkedEnvironment !== undefined &&
+            linkedEnvironment !== null &&
+            UUID.test(config.environmentId) &&
+            linkedEnvironment !== config.environmentId
+          ) {
+            throw new McpFailure("protocol", "environment_id_mismatch", "environment differs");
+          }
+          // A list row cannot say whether a person is asked, only a read can. Without one, a
+          // `waiting` status is classified as nothing.
+          let row = snapshot;
+          let read = snapshot.pendingRequestCount !== null;
+          if (snapshot.status === "waiting" && !read && !snapshot.snoozed && !snapshot.archived) {
+            const detailed = await verify(snapshot.threadId);
+            if (detailed !== null && detailed.pendingRequestCount !== null) {
+              row = {
+                ...snapshot,
+                pendingRequestCount: detailed.pendingRequestCount,
+                blockedOnThreadWait: detailed.blockedOnThreadWait,
+                watchedPullRequests: detailed.watchedPullRequests ?? snapshot.watchedPullRequests,
+                pendingBackgroundTasks: detailed.pendingBackgroundTasks,
+              };
+              read = true;
+            }
+          }
+          const effect = applySnapshot(threads[snapshot.threadId], row);
           threads[snapshot.threadId] = effect.state;
           if (effect.state.paused) continue;
           const common = {
@@ -347,15 +406,50 @@ export const createMonitor = (deps: MonitorDeps) => {
           };
           const runId = effect.state.lastRun?.runId ?? snapshot.latestRunId;
           if (effect.becameWaiting) {
+            // A distinct key from earlier versions, whose reconcile notice was a guess from the status.
             enqueue(
-              `${config.environmentId}|${snapshot.threadId}|${runId ?? "none"}|waiting_for_input`,
+              `${config.environmentId}|${snapshot.threadId}|${runId ?? "none"}|read-confirmed|waiting_for_input`,
               {
                 ...common,
                 kind: "waiting_for_input",
                 runId,
-                summary: "Waiting for a person. Not failed.",
+                summary: "Waiting for a person: an approval or question is open. Not failed.",
+                detail: {
+                  requestBasis: "pending_request_count",
+                  pendingRequests: row.pendingRequestCount,
+                },
               },
             );
+          } else if (effect.requestEnded !== null) {
+            enqueue(
+              `${config.environmentId}|${snapshot.threadId}|${effect.requestEnded}|waiting_ended`,
+              {
+                ...common,
+                kind: "waiting_ended",
+                runId,
+                summary: "The open request is gone and the thread is running again; not finished.",
+                detail: { resolution: "observed_running" },
+              },
+            );
+          } else if (effect.waitingWithoutRequest && read && !effect.firstSight) {
+            const basis = row.blockedOnThreadWait
+              ? "thread_wait"
+              : row.pendingBackgroundTasks.length > 0
+                ? "background_tasks"
+                : (row.watchedPullRequests ?? 0) > 0
+                  ? "pull_request_watch"
+                  : null;
+            const kind = basis === null ? "waiting_unclassified" : "waiting_on_background";
+            enqueue(`${config.environmentId}|${snapshot.threadId}|${runId ?? "none"}|${kind}`, {
+              ...common,
+              kind,
+              runId,
+              summary:
+                basis === null
+                  ? "Waiting for a reason T3 does not state. No person is confirmed to be asked; no action needed."
+                  : "Waiting on background work or a watch. No person is asked; no action needed.",
+              detail: { basis: basis ?? "unknown", pendingRequests: 0 },
+            });
           }
           if (effect.newSettle !== null) {
             const outcome = effect.state.lastRun!.outcome;
@@ -450,7 +544,7 @@ export const createMonitor = (deps: MonitorDeps) => {
 
   /** One pass over the three event types, then reconciliation if one is due. */
   const cycle = async (): Promise<CycleResult> => {
-    if (health.status === "halted") return { halted: true, delayMs: config.maxPollMs };
+    if (health.status === "halted") return { halted: true, ok: false, delayMs: config.maxPollMs };
     try {
       if (stateReset) {
         stateReset = false;
@@ -468,6 +562,8 @@ export const createMonitor = (deps: MonitorDeps) => {
         gap ||= polled.gap;
         nextPollMs = Math.min(nextPollMs, polled.nextPollMs);
       }
+      // Every poll succeeded: this, not the process having run, is contact with the server.
+      lastPollOkAt = now().toISOString();
       const due =
         lastReconcileAt === null ||
         now().getTime() - Date.parse(lastReconcileAt) >= config.reconcileIntervalMs;
@@ -486,17 +582,18 @@ export const createMonitor = (deps: MonitorDeps) => {
       await flush();
       return {
         halted: false,
+        ok: true,
         delayMs: Math.min(config.maxPollMs, Math.max(config.minPollMs, nextPollMs)),
       };
     } catch (error) {
       if (!(error instanceof McpFailure)) throw error;
       if (error.kind === "auth") {
         await halt("monitor_auth_required", error);
-        return { halted: true, delayMs: config.maxPollMs };
+        return { halted: true, ok: false, delayMs: config.maxPollMs };
       }
       if (error.kind === "protocol") {
         await halt("monitor_protocol_error", error);
-        return { halted: true, delayMs: config.maxPollMs };
+        return { halted: true, ok: false, delayMs: config.maxPollMs };
       }
       const failures = health.consecutiveFailures + 1;
       const degraded = failures >= config.degradedAfterFailures;
@@ -513,7 +610,7 @@ export const createMonitor = (deps: MonitorDeps) => {
       persist();
       await flush();
       log.warn("cycle_failed", { code: error.code, failures });
-      return { halted: false, delayMs: backoffDelay(failures, config.backoff, random) };
+      return { halted: false, ok: false, delayMs: backoffDelay(failures, config.backoff, random) };
     }
   };
 
