@@ -46,6 +46,7 @@ const build = {
 function harness(
   change: (route: string, result: unknown) => unknown = (_r, v) => v,
   postFailure = false,
+  pages = 1,
 ) {
   const calls: { route: string; method: string; body?: unknown }[] = [];
   const audits: unknown[] = [];
@@ -67,7 +68,9 @@ function harness(
         ),
       );
       assert.equal(init.redirect, "error");
-      const route = url.split("c48a00b3a5d2f7c5f5511edf9879d411/")[1];
+      const route = url
+        .split("c48a00b3a5d2f7c5f5511edf9879d411/")[1]
+        .split("?")[0];
       calls.push({
         route,
         method: init.method,
@@ -101,8 +104,21 @@ function harness(
         };
       else if (route === `builds/workers/${tag}/builds`) result = [];
       else result = build;
+      const changed = change(route, result);
+      const count = Array.isArray(changed) ? changed.length : 0;
       return new Response(
-        JSON.stringify({ success: true, result: change(route, result) }),
+        JSON.stringify({
+          success: true,
+          result: changed,
+          result_info: {
+            page: 1,
+            per_page: 100,
+            count,
+            total_count: count,
+            total_pages: pages,
+            next_page: pages > 1,
+          },
+        }),
       );
     },
   });
@@ -238,6 +254,26 @@ test("an already running provider build prevents a duplicate cloud job", async (
   const h = harness((r, v) =>
     r === `builds/workers/${tag}/builds` ? [{ status: "running" }] : v,
   );
+  await assert.rejects(
+    h.api.trigger(sha, { execute: true }),
+    /build_active_or_unknown/,
+  );
+  assert.ok(h.calls.every((c) => c.method === "GET"));
+});
+test("missing and unknown provider states fail closed before POST", async () => {
+  for (const status of [undefined, "unknown"]) {
+    const h = harness((r, v) =>
+      r === `builds/workers/${tag}/builds` ? [{ status }] : v,
+    );
+    await assert.rejects(
+      h.api.trigger(sha, { execute: true }),
+      /build_active_or_unknown/,
+    );
+    assert.ok(h.calls.every((c) => c.method === "GET"));
+  }
+});
+test("incomplete paginated provider inventory cannot authorize another build", async () => {
+  const h = harness(undefined, false, 2);
   await assert.rejects(
     h.api.trigger(sha, { execute: true }),
     /build_active_or_unknown/,

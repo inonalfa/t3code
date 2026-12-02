@@ -129,7 +129,7 @@ export function createCloudflareBuilds({
   if (typeof token !== "string" || !/^[A-Za-z0-9_-]{20,512}$/.test(token))
     refuse("invalid_credential");
   const base = `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/`;
-  async function request(route, body) {
+  async function request(route, body, includeInfo = false) {
     // Routes are constructed only by this closure; no arbitrary endpoint/method API is exported.
     for (let attempt = 0; attempt < (body ? 1 : 3); attempt++) {
       let response;
@@ -171,7 +171,9 @@ export function createCloudflareBuilds({
       }
       if (json.success !== true || json.result === undefined)
         refuse("cloudflare_api_refused");
-      return json.result;
+      return includeInfo
+        ? { items: json.result, info: json.result_info }
+        : json.result;
     }
   }
   async function worker() {
@@ -242,12 +244,24 @@ export function createCloudflareBuilds({
       if (!SHA.test(sha ?? "")) refuse("full_reviewed_sha_required");
       if (sha !== APPROVED_BUILD_SHA) refuse("sha_not_in_reviewed_allowlist");
       const { tag, triggerId } = await preflight();
-      const builds = await request(`builds/workers/${tag}/builds`);
+      const inventory = await request(
+        `builds/workers/${tag}/builds?page=1&per_page=100`,
+        undefined,
+        true,
+      );
+      const { items: builds, info } = inventory;
       if (
         !Array.isArray(builds) ||
-        builds.some((b) =>
-          ["queued", "initializing", "running"].includes(b.status),
-        )
+        !object(info) ||
+        info.page !== 1 ||
+        info.total_pages !== 1 ||
+        info.next_page !== false ||
+        info.count !== builds.length ||
+        info.total_count !== builds.length ||
+        !Number.isSafeInteger(info.per_page) ||
+        info.per_page < builds.length ||
+        info.per_page > 100 ||
+        builds.some((b) => b?.status !== "stopped")
       )
         refuse("build_active_or_unknown");
       const body = { branch: BRANCH, commit_hash: sha };

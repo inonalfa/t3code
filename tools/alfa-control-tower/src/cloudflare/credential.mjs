@@ -5,7 +5,6 @@ import path from "node:path";
 import {
   assertPrivateFile,
   appendPrivateFile,
-  writePrivateFile,
 } from "../../../alfa-event-monitor/src/private-file.ts";
 
 export const credentialFile = path.join(
