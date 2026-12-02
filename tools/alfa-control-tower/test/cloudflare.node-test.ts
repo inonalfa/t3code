@@ -321,3 +321,83 @@ test("provider API manual label retains exact SHA checks and persists receipt wi
     ),
   );
 });
+const pinned = { ...vars, ALFA_PROD_DEPLOY: { value: sha, is_secret: false } };
+const withVars = (current: () => unknown) => (r: string, v: unknown) => {
+  if (r.endsWith("/environment_variables")) return current();
+  if (r === `builds/workers/${tag}`)
+    return {
+      ...(v as object),
+      production_settings: { ...trigger, environment_variables: current() },
+    };
+  return v;
+};
+test("activation pin: only the reviewed SHA is accepted, on both trigger and config, and arms a separate reservation", async () => {
+  for (const bad of [
+    { ...vars, ALFA_PROD_DEPLOY: { value: "b".repeat(40), is_secret: false } },
+    { ...vars, ALFA_PROD_DEPLOY: { value: sha, is_secret: true } },
+    { ...pinned, EXTRA: { value: "1", is_secret: false } },
+  ]) {
+    const h = harness(withVars(() => bad));
+    await assert.rejects(h.api.trigger(sha, { execute: true }));
+    assert.ok(h.calls.every((c) => c.method === "GET"));
+  }
+  const h = harness(withVars(() => pinned));
+  await h.api.trigger(sha, { execute: true });
+  assert.equal(h.calls.filter((c) => c.method === "POST").length, 1);
+});
+test("activate/deactivate: dry-run writes nothing; execute writes once with the exact pin and verifies read-back", async () => {
+  let current: unknown = vars;
+  const dry = harness(withVars(() => current));
+  assert.equal((await dry.api.setActivation(sha, { on: true })).dryRun, true);
+  assert.ok(dry.calls.every((c) => c.method === "GET"));
+  const h = harness((r, v) => {
+    const last = h.calls.at(-1);
+    if (last?.method === "PATCH") current = pinned;
+    if (last?.method === "DELETE") current = vars;
+    return withVars(() => current)(r, v);
+  });
+  const on = await h.api.setActivation(sha, { on: true, execute: true });
+  assert.deepEqual([on.changed, on.activated], [true, true]);
+  const patch = h.calls.filter((c) => c.method === "PATCH");
+  assert.equal(patch.length, 1);
+  assert.match(
+    patch[0].route,
+    /^builds\/triggers\/[a-f0-9-]+\/environment_variables$/,
+  );
+  assert.deepEqual(patch[0].body, {
+    ALFA_PROD_DEPLOY: { value: sha, is_secret: false },
+  });
+  const again = await h.api.setActivation(sha, { on: true, execute: true });
+  assert.equal(again.changed, false);
+  const off = await h.api.setActivation(sha, { on: false, execute: true });
+  assert.deepEqual([off.changed, off.activated], [true, false]);
+  const del = h.calls.filter((c) => c.method === "DELETE");
+  assert.equal(del.length, 1);
+  assert.match(del[0].route, /\/environment_variables\/ALFA_PROD_DEPLOY$/);
+  await assert.rejects(
+    h.api.setActivation("b".repeat(40), { on: true, execute: true }),
+    /sha_not_in_reviewed_allowlist/,
+  );
+});
+test("activation write whose read-back disagrees refuses and is not retried", async () => {
+  const h = harness(withVars(() => vars));
+  await assert.rejects(
+    h.api.setActivation(sha, { on: true, execute: true }),
+    /activation_state_mismatch_do_not_retry/,
+  );
+  assert.equal(h.calls.filter((c) => c.method === "PATCH").length, 1);
+});
+test("after cutover only the apex may name the Worker; any other hostname refuses", async () => {
+  const ok = harness((r, v) =>
+    r === "workers/domains"
+      ? [{ service: "alfa-ai-site", hostname: "alfa-ai.co.il" }]
+      : v,
+  );
+  assert.equal((await ok.api.trigger(sha)).dryRun, true);
+  const bad = harness((r, v) =>
+    r === "workers/domains"
+      ? [{ service: "alfa-ai-site", hostname: "www.alfa-ai.co.il" }]
+      : v,
+  );
+  await assert.rejects(bad.api.trigger(sha), /worker_has_domain/);
+});

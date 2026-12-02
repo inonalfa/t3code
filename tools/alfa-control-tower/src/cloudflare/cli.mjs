@@ -14,12 +14,15 @@ async function main() {
   });
   if (
     positionals.length !== 1 ||
-    !["inspect", "build", "logs", "trigger"].includes(positionals[0])
+    !["inspect", "build", "logs", "trigger", "activate", "deactivate"].includes(
+      positionals[0],
+    )
   )
     throw new Error("operation_not_allowlisted");
   const operation = positionals[0];
   if (
-    (operation !== "trigger" && (values.sha !== undefined || values.execute)) ||
+    (!["trigger", "activate", "deactivate"].includes(operation) &&
+      (values.sha !== undefined || values.execute)) ||
     (!["build", "logs"].includes(operation) && values.id !== undefined)
   )
     throw new Error("unexpected_arguments");
@@ -33,6 +36,11 @@ async function main() {
   if (operation === "logs") result = await api.logs(values.id);
   if (operation === "trigger")
     result = await api.trigger(values.sha, { execute: values.execute });
+  if (operation === "activate" || operation === "deactivate")
+    result = await api.setActivation(values.sha, {
+      on: operation === "activate",
+      execute: values.execute,
+    });
   console.log(JSON.stringify(result));
 }
 main().catch((error) => {

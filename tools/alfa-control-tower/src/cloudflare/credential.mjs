@@ -59,10 +59,18 @@ export function localControls() {
         JSON.stringify({ at: new Date().toISOString(), ...record }) + "\n",
       );
     },
-    reserve(sha) {
+    reserve(sha, phase = "build") {
       if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error("invalid_sha");
+      if (!["build", "activate"].includes(phase))
+        throw new Error("invalid_phase");
       assertPrivateFile(credentialFile);
-      const file = path.join(dir, `build-intent-${sha}.json`);
+      // "build" keeps the original file name so earlier reservations still block replays.
+      const file = path.join(
+        dir,
+        phase === "build"
+          ? `build-intent-${sha}.json`
+          : `activate-intent-${sha}.json`,
+      );
       // The credential's verified private parent protects this file from its creation.
       const fd = fs.openSync(file, "wx", 0o600);
       try {
@@ -71,6 +79,7 @@ export function localControls() {
           fd,
           JSON.stringify({
             sha,
+            phase,
             state: "reserved_do_not_replay",
             at: new Date().toISOString(),
           }),

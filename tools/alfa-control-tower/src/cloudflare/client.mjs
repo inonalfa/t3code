@@ -39,15 +39,30 @@ export function assertTrigger(trigger, tag) {
   )
     refuse("unexpected_trigger_configuration");
 }
+const ACTIVATION = "ALFA_PROD_DEPLOY";
+const APEX = "alfa-ai.co.il";
+/**
+ * Exactly the four reviewed build variables, optionally plus the activation pin ALFA_PROD_DEPLOY, which is accepted only
+ * when it equals APPROVED_BUILD_SHA (non-secret). Returns whether the pin is present (activation armed).
+ */
 export function assertVariables(variables) {
+  if (!object(variables)) refuse("unexpected_build_variables");
+  const activated = Object.hasOwn(variables, ACTIVATION);
   if (
-    !object(variables) ||
-    Object.keys(variables).length !== Object.keys(VARIABLES).length
+    Object.keys(variables).length !==
+    Object.keys(VARIABLES).length + (activated ? 1 : 0)
   )
     refuse("unexpected_build_variables");
   for (const [key, value] of Object.entries(VARIABLES))
     if (variables[key]?.value !== value || variables[key]?.is_secret !== false)
       refuse("unexpected_build_variables");
+  if (
+    activated &&
+    (variables[ACTIVATION]?.value !== APPROVED_BUILD_SHA ||
+      variables[ACTIVATION]?.is_secret !== false)
+  )
+    refuse("activation_pin_not_reviewed_sha");
+  return activated;
 }
 export function buildEvidence(build, tag) {
   if (!object(build) || build.trigger?.external_script_id !== tag)
@@ -129,13 +144,15 @@ export function createCloudflareBuilds({
   if (typeof token !== "string" || !/^[A-Za-z0-9_-]{20,512}$/.test(token))
     refuse("invalid_credential");
   const base = `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/`;
-  async function request(route, body, includeInfo = false) {
+  async function request(route, body, includeInfo = false, method) {
     // Routes are constructed only by this closure; no arbitrary endpoint/method API is exported.
-    for (let attempt = 0; attempt < (body ? 1 : 3); attempt++) {
+    const verb = method ?? (body ? "POST" : "GET");
+    const write = verb !== "GET";
+    for (let attempt = 0; attempt < (write ? 1 : 3); attempt++) {
       let response;
       try {
         response = await fetchImpl(base + route, {
-          method: body ? "POST" : "GET",
+          method: verb,
           redirect: "error",
           signal: AbortSignal.timeout(10000),
           headers: {
@@ -146,11 +163,13 @@ export function createCloudflareBuilds({
         });
       } catch {
         refuse(
-          body ? "trigger_ambiguous_do_not_retry" : "read_transport_failed",
+          write
+            ? `${verb === "POST" ? "trigger" : "write"}_ambiguous_do_not_retry`
+            : "read_transport_failed",
         );
       }
       if (
-        !body &&
+        !write &&
         [429, 500, 502, 503, 504].includes(response.status) &&
         attempt < 2
       ) {
@@ -159,7 +178,7 @@ export function createCloudflareBuilds({
       }
       if (!response.ok)
         refuse(
-          `cloudflare_http_${response.status}${body ? "_trigger_not_replayed" : ""}`,
+          `cloudflare_http_${response.status}${write ? (verb === "POST" ? "_trigger_not_replayed" : "_write_not_replayed") : ""}`,
         );
       const text = await response.text();
       if (text.length > 2 * 1024 * 1024) refuse("response_too_large");
@@ -199,24 +218,31 @@ export function createCloudflareBuilds({
       config.production_settings?.root_directory !== "/"
     )
       refuse("unexpected_worker_build_settings");
-    assertVariables(config.production_settings.environment_variables);
+    const configActivated = assertVariables(
+      config.production_settings.environment_variables,
+    );
     const subdomain = await request(`workers/scripts/${WORKER}/subdomain`);
     if (subdomain?.enabled !== false || subdomain.previews_enabled !== false)
       refuse("public_worker_endpoint_enabled");
     const domains = await request("workers/domains");
-    if (!Array.isArray(domains) || domains.some((d) => d.service === WORKER))
+    // After the authorized public cutover only the apex may name this Worker; anything else refuses.
+    if (
+      !Array.isArray(domains) ||
+      domains.some((d) => d.service === WORKER && d.hostname !== APEX)
+    )
       refuse("worker_has_domain");
     const triggers = await request(`builds/workers/${tag}/triggers`);
     if (!Array.isArray(triggers) || triggers.length !== 1)
       refuse("unexpected_trigger_count");
     const trigger = triggers[0];
     assertTrigger(trigger, tag);
-    assertVariables(
+    const activated = assertVariables(
       await request(
         `builds/triggers/${trigger.trigger_uuid}/environment_variables`,
       ),
     );
-    return { tag, triggerId: trigger.trigger_uuid };
+    if (activated !== configActivated) refuse("unexpected_build_variables");
+    return { tag, triggerId: trigger.trigger_uuid, activated };
   }
   async function readBuild(id) {
     uuid(id);
@@ -225,7 +251,42 @@ export function createCloudflareBuilds({
     await audit({ operation: "build", buildId: id, outcome: "read" });
     return result;
   }
+  /** Arm (on) or disarm (off) activation for the reviewed SHA. Dry-run unless execute; one write, never retried. */
+  async function setActivation(sha, { on, execute = false }) {
+    if (!SHA.test(sha ?? "")) refuse("full_reviewed_sha_required");
+    if (sha !== APPROVED_BUILD_SHA) refuse("sha_not_in_reviewed_allowlist");
+    const { triggerId, activated } = await preflight();
+    const operation = on ? "activate" : "deactivate";
+    if (activated === on) {
+      await audit({ operation, sha, outcome: "already" });
+      return { operation, sha, changed: false, activated };
+    }
+    if (!execute) {
+      await audit({
+        operation: `${operation}_dry_run`,
+        sha,
+        outcome: "no_write",
+      });
+      return { dryRun: true, operation, sha };
+    }
+    await audit({ operation: `${operation}_intent`, sha, outcome: "writing" });
+    const route = `builds/triggers/${triggerId}/environment_variables`;
+    if (on)
+      await request(
+        route,
+        { [ACTIVATION]: { value: sha, is_secret: false } },
+        false,
+        "PATCH",
+      );
+    else await request(`${route}/${ACTIVATION}`, undefined, false, "DELETE");
+    const after = await preflight();
+    if (after.activated !== on)
+      refuse("activation_state_mismatch_do_not_retry");
+    await audit({ operation, sha, outcome: "written" });
+    return { operation, sha, changed: true, activated: after.activated };
+  }
   return {
+    setActivation,
     async inspect() {
       const result = await preflight();
       await audit({ operation: "inspect", outcome: "verified" });
@@ -243,7 +304,7 @@ export function createCloudflareBuilds({
     async trigger(sha, { execute = false } = {}) {
       if (!SHA.test(sha ?? "")) refuse("full_reviewed_sha_required");
       if (sha !== APPROVED_BUILD_SHA) refuse("sha_not_in_reviewed_allowlist");
-      const { tag, triggerId } = await preflight();
+      const { tag, triggerId, activated } = await preflight();
       const inventory = await request(
         `builds/workers/${tag}/builds?page=1&per_page=100`,
         undefined,
@@ -270,7 +331,8 @@ export function createCloudflareBuilds({
         return { dryRun: true, sha, branch: BRANCH };
       }
       // Durable reservation must happen before POST; ambiguous writes are never automatically retried.
-      await reserve(sha);
+      // One reservation per SHA and phase: a build-only run and one activation run, never a replay of either.
+      await reserve(sha, activated ? "activate" : "build");
       await audit({ operation: "trigger_intent", sha, outcome: "reserved" });
       const build = buildEvidence(
         await request(`builds/triggers/${triggerId}/builds`, body),
