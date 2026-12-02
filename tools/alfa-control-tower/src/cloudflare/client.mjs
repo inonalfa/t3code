@@ -276,7 +276,13 @@ export function createCloudflareBuilds({
         await request(`builds/triggers/${triggerId}/builds`, body),
         tag,
       );
-      if (build.commitSha !== sha || build.source !== "api")
+      await audit({
+        operation: "trigger_receipt",
+        sha,
+        buildId: build.buildId,
+        outcome: "received",
+      });
+      if (build.commitSha !== sha || !["api", "manual"].includes(build.source))
         refuse("trigger_result_mismatch_do_not_retry");
       await audit({
         operation: "trigger",

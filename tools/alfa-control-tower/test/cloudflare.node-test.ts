@@ -280,3 +280,44 @@ test("incomplete paginated provider inventory cannot authorize another build", a
   );
   assert.ok(h.calls.every((c) => c.method === "GET"));
 });
+test("provider API manual label retains exact SHA checks and persists receipt without replay", async () => {
+  const h = harness((r, v) =>
+    r === `builds/triggers/${id}/builds`
+      ? {
+          ...build,
+          build_trigger_metadata: {
+            ...build.build_trigger_metadata,
+            build_trigger_source: "manual",
+          },
+        }
+      : v,
+  );
+  assert.equal((await h.api.trigger(sha, { execute: true })).source, "manual");
+  assert.ok(
+    h.audits.some(
+      (a: { operation?: string }) => a.operation === "trigger_receipt",
+    ),
+  );
+  const wrong = harness((r, v) =>
+    r === `builds/triggers/${id}/builds`
+      ? {
+          ...build,
+          build_trigger_metadata: {
+            ...build.build_trigger_metadata,
+            commit_hash: "b".repeat(40),
+            build_trigger_source: "manual",
+          },
+        }
+      : v,
+  );
+  await assert.rejects(
+    wrong.api.trigger(sha, { execute: true }),
+    /trigger_result_mismatch_do_not_retry/,
+  );
+  assert.equal(wrong.calls.filter((c) => c.method === "POST").length, 1);
+  assert.ok(
+    wrong.audits.some(
+      (a: { operation?: string }) => a.operation === "trigger_receipt",
+    ),
+  );
+});
