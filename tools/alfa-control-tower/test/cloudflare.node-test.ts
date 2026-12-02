@@ -1,0 +1,246 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  createCloudflareBuilds,
+  diagnosticLines,
+  APPROVED_BUILD_SHA,
+} from "../src/cloudflare/client.mjs";
+const tag = "652c54b8bc7b464b9b72da1098001e1d";
+const id = "667c79b5-e121-46d7-89a4-f0a79625dff2";
+const sha = APPROVED_BUILD_SHA;
+const vars = Object.fromEntries(
+  Object.entries({
+    ALFA_PROD_CLOUD_BUILD: "alfa-ai-site",
+    NODE_VERSION: "22",
+    NODE_OPTIONS: "--max-old-space-size=4096",
+    NEXT_TELEMETRY_DISABLED: "1",
+  }).map(([k, value]) => [k, { value, is_secret: false }]),
+);
+const trigger = {
+  trigger_uuid: id,
+  external_script_id: tag,
+  branch_includes: ["release/prod"],
+  branch_excludes: [],
+  root_directory: "/",
+  build_command: "node ops/production/build.mjs",
+  deploy_command: "node ops/production/deploy.mjs",
+  repo_connection: {
+    provider_type: "github",
+    provider_account_name: "inonalfa",
+    repo_name: "alfa-ai-website",
+  },
+};
+const build = {
+  build_uuid: id,
+  status: "queued",
+  trigger,
+  build_trigger_metadata: {
+    branch: "release/prod",
+    commit_hash: sha,
+    build_trigger_source: "api",
+    provider_type: "github",
+    provider_account_name: "inonalfa",
+    repo_name: "alfa-ai-website",
+  },
+};
+function harness(
+  change: (route: string, result: unknown) => unknown = (_r, v) => v,
+  postFailure = false,
+) {
+  const calls: { route: string; method: string; body?: unknown }[] = [];
+  const audits: unknown[] = [];
+  const reservations = new Set();
+  const api = createCloudflareBuilds({
+    token: "synthetic_token_0123456789",
+    sleep: async () => {},
+    audit: async (e) => {
+      audits.push(e);
+    },
+    reserve: async (key) => {
+      if (reservations.has(key)) throw new Error("reserved");
+      reservations.add(key);
+    },
+    fetchImpl: async (url, init) => {
+      assert.ok(
+        url.startsWith(
+          "https://api.cloudflare.com/client/v4/accounts/c48a00b3a5d2f7c5f5511edf9879d411/",
+        ),
+      );
+      assert.equal(init.redirect, "error");
+      const route = url.split("c48a00b3a5d2f7c5f5511edf9879d411/")[1];
+      calls.push({
+        route,
+        method: init.method,
+        body: init.body ? JSON.parse(init.body) : undefined,
+      });
+      if (init.method === "POST" && postFailure)
+        throw new Error("Authorization: sensitive fake response");
+      let result: unknown;
+      if (route === "workers/scripts") result = [{ id: "alfa-ai-site", tag }];
+      else if (route === `builds/workers/${tag}`)
+        result = {
+          script_tag: tag,
+          previews_enabled: false,
+          git_repository: {
+            ...trigger.repo_connection,
+            branch: "release/prod",
+          },
+          production_settings: { ...trigger, environment_variables: vars },
+        };
+      else if (route.endsWith("/subdomain"))
+        result = { enabled: false, previews_enabled: false };
+      else if (route === "workers/domains") result = [];
+      else if (route.endsWith("/triggers")) result = [trigger];
+      else if (route.endsWith("/environment_variables")) result = vars;
+      else if (route.endsWith("/logs"))
+        result = {
+          lines: [
+            [1, "token=must-not-leak"],
+            [2, "WORKERS_CI_COMMIT_SHA must equal the checked-out 40-hex HEAD"],
+          ],
+        };
+      else if (route === `builds/workers/${tag}/builds`) result = [];
+      else result = build;
+      return new Response(
+        JSON.stringify({ success: true, result: change(route, result) }),
+      );
+    },
+  });
+  return { api, calls, audits };
+}
+test("default trigger is read-only; executed request pins full SHA and branch without overriding metadata/settings", async () => {
+  const h = harness();
+  assert.equal((await h.api.trigger(sha)).dryRun, true);
+  assert.ok(h.calls.every((c) => c.method === "GET"));
+  assert.equal((await h.api.trigger(sha, { execute: true })).commitSha, sha);
+  const posts = h.calls.filter((c) => c.method === "POST");
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].route, `builds/triggers/${id}/builds`);
+  assert.deepEqual(posts[0].body, { branch: "release/prod", commit_hash: sha });
+  await assert.rejects(h.api.trigger(sha, { execute: true }), /reserved/);
+  assert.equal(h.calls.filter((c) => c.method === "POST").length, 1);
+  assert.doesNotMatch(JSON.stringify(h.audits), /synthetic_token/);
+});
+test("unexpected Worker/repo/commands/routes/variables/preview/trigger all refuse before POST", async () => {
+  const mutations: ((r: string, v: any) => any)[] = [
+    (r, v) => (r === "workers/scripts" ? [] : v),
+    (r, v) =>
+      r.endsWith("/triggers") ? [{ ...trigger, branch_includes: ["*"] }] : v,
+    (r, v) =>
+      r.endsWith("/triggers")
+        ? [{ ...trigger, deploy_command: "npx wrangler deploy" }]
+        : v,
+    (r, v) =>
+      r.endsWith("/triggers")
+        ? [
+            {
+              ...trigger,
+              repo_connection: {
+                ...trigger.repo_connection,
+                repo_name: "other",
+              },
+            },
+          ]
+        : v,
+    (r, v) => (r.endsWith("/triggers") ? [trigger, trigger] : v),
+    (r, v) =>
+      r.endsWith("/environment_variables")
+        ? { ...vars, ALFA_PROD_DEPLOY: { value: sha, is_secret: false } }
+        : v,
+    (r, v) =>
+      r.endsWith("/subdomain") ? { enabled: true, previews_enabled: false } : v,
+    (r, v) => (r === "workers/domains" ? [{ service: "alfa-ai-site" }] : v),
+    (r, v) =>
+      r === `builds/workers/${tag}` ? { ...v, previews_enabled: true } : v,
+  ];
+  for (const mutate of mutations) {
+    const h = harness(mutate);
+    await assert.rejects(h.api.trigger(sha, { execute: true }));
+    assert.ok(h.calls.every((c) => c.method === "GET"));
+  }
+});
+test("ambiguous POST is never replayed, raw transport errors and arbitrary logs never escape", async () => {
+  const h = harness(undefined, true);
+  await assert.rejects(
+    h.api.trigger(sha, { execute: true }),
+    /^Error: trigger_ambiguous_do_not_retry$/,
+  );
+  await assert.rejects(h.api.trigger(sha, { execute: true }), /reserved/);
+  assert.equal(h.calls.filter((c) => c.method === "POST").length, 1);
+  assert.deepEqual(
+    diagnosticLines({
+      lines: [
+        [1, "token=secret"],
+        [2, "HEAD is now at abcdef123"],
+      ],
+    }),
+    [{ checkout: "abcdef123" }],
+  );
+});
+test("build/log reads enforce membership and expose actual empty hook metadata without substituting a SHA", async () => {
+  const h = harness((r, v) =>
+    r === `builds/builds/${id}`
+      ? {
+          ...build,
+          build_trigger_metadata: {
+            ...build.build_trigger_metadata,
+            commit_hash: "",
+            build_trigger_source: "deploy_hook",
+          },
+        }
+      : v,
+  );
+  assert.equal((await h.api.logs(id)).build.commitSha, "");
+  assert.deepEqual((await h.api.logs(id)).evidence, [
+    { refused: "sha_mismatch" },
+  ]);
+  const foreign = harness((r, v) =>
+    r === `builds/builds/${id}`
+      ? { ...build, trigger: { ...trigger, external_script_id: "foreign" } }
+      : v,
+  );
+  await assert.rejects(foreign.api.logs(id), /foreign_build/);
+  assert.ok(!foreign.calls.some((c) => c.route.endsWith("/logs")));
+  await assert.rejects(h.api.readBuild("../secret"), /invalid_uuid/);
+  await assert.rejects(
+    h.api.trigger("short", { execute: true }),
+    /full_reviewed_sha_required/,
+  );
+  await assert.rejects(
+    h.api.trigger("a".repeat(40), { execute: true }),
+    /sha_not_in_reviewed_allowlist/,
+  );
+});
+test("HTTP read retries are bounded and do not retry authorization failures", async () => {
+  for (const [status, expected] of [
+    [503, 3],
+    [403, 1],
+  ]) {
+    let calls = 0;
+    const api = createCloudflareBuilds({
+      token: "synthetic_token_0123456789",
+      sleep: async () => {},
+      audit: async () => {},
+      reserve: async () => {},
+      fetchImpl: async () => {
+        calls++;
+        return new Response("not echoed", { status });
+      },
+    });
+    await assert.rejects(
+      api.inspect(),
+      new RegExp(`cloudflare_http_${status}`),
+    );
+    assert.equal(calls, expected);
+  }
+});
+test("an already running provider build prevents a duplicate cloud job", async () => {
+  const h = harness((r, v) =>
+    r === `builds/workers/${tag}/builds` ? [{ status: "running" }] : v,
+  );
+  await assert.rejects(
+    h.api.trigger(sha, { execute: true }),
+    /build_active_or_unknown/,
+  );
+  assert.ok(h.calls.every((c) => c.method === "GET"));
+});
