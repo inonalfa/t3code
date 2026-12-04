@@ -1,7 +1,7 @@
 const ACCOUNT = "c48a00b3a5d2f7c5f5511edf9879d411";
 const WORKER = "alfa-ai-site";
 const BRANCH = "release/prod";
-export const APPROVED_BUILD_SHA = "3745a1bbb0af12e15e0835dcba0c38f570ce7eef";
+export const APPROVED_BUILD_SHA = "95680753c35afce7a7f8729c1cb52f0b8b5e8d96";
 const BUILD = "node ops/production/build.mjs";
 const DEPLOY = "node ops/production/deploy.mjs";
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
